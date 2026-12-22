@@ -24,7 +24,10 @@
    Imágenes: JPG o PNG de hasta 10 MB. Reels: MP4 vertical 9:16, de 3 a 90 segundos.
    La campaña EJEMPLO es solo para practicar y nunca se publica de verdad. Bórrala cuando quieras.
 
-   AGRUPAR: abre la campaña, marca de 2 a 10 imágenes y pulsa "Agrupar en una publicación".
+   PUBLICACIONES: cada campaña tiene varias, y cada una es una imagen, un carrusel o un reel.
+   Abre la campaña y pulsa "Nueva publicación", o "Agregar varias a la vez".
+   "Unir en un carrusel" junta varias publicaciones de una imagen.
+   "Eliminar" las pasa a la carpeta _eliminadas de la campaña; no borra los archivos.
    "Escribir texto" guarda el texto de cada material para todas las veces que lo programes.
 
 3. PROGRAMAR

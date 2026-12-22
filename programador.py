@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 6          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 7          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -247,10 +247,16 @@ def materiales(campana):
 
 def lista_campanas():
     reglas = {r["nombre"]: json.loads(r["regla"]) for r in filas("SELECT * FROM campanas")}
-    salida = []
+    salida, ahora = [], datetime.now().strftime(FMT)
+    agenda = {r["material"]: r for r in filas(
+        "SELECT material, COUNT(*) n, MIN(cuando) proxima FROM publicaciones WHERE estado IN ('borrador','aprobada')"
+        " AND cuando>? GROUP BY material", ahora)}
     for d in visibles(CARPETA):
         if d.is_dir():
             ms = materiales(d.name)
+            for m in ms:
+                a = agenda.get(m["material"])
+                m["programadas"], m["proxima"] = (a["n"], a["proxima"]) if a else (0, None)
             salida.append({"nombre": d.name, "regla": reglas.get(d.name), "materiales": ms,
                            "imagenes": sum(m["tipo"] == "imagen" and not m["problema"] for m in ms),
                            "reels": sum(m["tipo"] == "reel" and not m["problema"] for m in ms),
@@ -738,7 +744,7 @@ def agrupar(d):
         raise ValueError("Escribe un nombre sencillo, sin signos como / : ? *")
     ms = {m["material"]: m for m in materiales(camp)}
     elegidos = list(dict.fromkeys(d["materiales"]))
-    if any(x not in ms or ms[x]["tipo"] != "imagen" or dentro(x).is_dir() for x in elegidos):
+    if any(x not in ms or ms[x]["tipo"] != "imagen" or ms[x]["n"] != 1 for x in elegidos):
         raise ValueError("Solo se pueden agrupar imágenes sueltas. Si ya están en un carrusel, sepáralo primero")
     if not 2 <= len(elegidos) <= 10:
         raise ValueError("Marca de 2 a 10 imágenes")
@@ -752,18 +758,44 @@ def agrupar(d):
         carpeta.mkdir()
         cambios = []
         for i, x in enumerate(elegidos, 1):
-            f = dentro(x)
-            cambios.append((f, carpeta / f"{i:02d}-{f.name}"))
-            if f.with_suffix(".txt").is_file():
-                cambios.append((f.with_suffix(".txt"), carpeta / f"{i:02d}-{f.stem}.txt"))
+            f, t = archivos_de(x)[0], archivo_texto(x)
+            limpio = re.sub(r"^\d\d-", "", f.name)
+            cambios.append((f, carpeta / f"{i:02d}-{limpio}"))
+            if t.is_file():
+                cambios.append((t, carpeta / f"{i:02d}-{Path(limpio).stem}.txt"))
         try:
             mover(list(dict.fromkeys(cambios)))
         except ValueError:
             carpeta.rmdir()
             raise
+        for i, x in enumerate(elegidos):                # publicaciones de una imagen que tenian su propia carpeta
+            if dentro(x).is_dir():
+                nueva = next(b for a, b in cambios if a.parent == dentro(x) and a.suffix.lower() in IMG)
+                ejecutar("UPDATE publicaciones SET material=? WHERE material=?", rel(nueva), x)
+                try:
+                    dentro(x).rmdir()
+                except OSError:
+                    pass
         textos = list(dict.fromkeys(ms[x]["texto"] for x in elegidos))
         (carpeta / "texto.txt").write_text(textos[0] if len(textos) == 1 else "", "utf-8")
     return {"material": rel(carpeta)}
+
+def eliminar_material(d):
+    """La saca de la campana sin borrarla: queda en la carpeta _eliminadas."""
+    m = next((m for m in materiales(d["material"].split("/")[0]) if m["material"] == d["material"]), None)
+    if not m:
+        raise ValueError("Esa publicación ya no existe")
+    with candado:
+        n = quitar_pendientes([m["material"]], d.get("confirmado"))
+        if n:
+            return {"pendientes": n}
+        f, t = dentro(m["material"]), archivo_texto(m["material"])
+        destino = dentro(m["material"].split("/")[0]) / "_eliminadas" / datetime.now().strftime("%Y-%m-%d %H%M%S")
+        while destino.exists():
+            destino = destino.with_name(destino.name + "-2")
+        destino.mkdir(parents=True)
+        mover([(f, destino / f.name)] + ([(t, destino / t.name)] if not f.is_dir() and t.is_file() else []))
+    return {}
 
 def separar(d):
     """Devuelve las imagenes de un carrusel a la campana, como publicaciones sueltas."""
@@ -1204,7 +1236,7 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}

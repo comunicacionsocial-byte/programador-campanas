@@ -1,10 +1,10 @@
 {
- "version": 6,
- "novedades": "Agrupa imágenes en una publicación, escribe el texto de cada material y prepara la IA con un botón. Corrige «Tono institucional», que no abría sin Ollama.",
+ "version": 7,
+ "novedades": "Cada campaña ahora se organiza en publicaciones: una imagen, carrusel o reel. Nuevo botón «Nueva publicación».",
  "archivos": {
-  "programador.py": "7383f87e9dbd08056cdeeadb3f9426d9e1d4ffd3ab0ef8192ad93e00ac133ada",
-  "interfaz.html": "13e6be112ef094d1e2b65e32ac433800c842100164174662fc0bd1f7230b1dd4",
+  "programador.py": "6f191da8d7f19a905a3c04e9172c477358155b3d13ccabfebfe5ac6c411f9b07",
+  "interfaz.html": "3cc14c78d3e676d9ddb5c8c4bf7f2992a1e6f802a51a5a34c6ae6f2f7000dbdc",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "e41cedcd9afb9875b61092deeb1cc2262c6a5db119a5ac78c46cd3dc3ff328b3"
+  "LEEME.txt": "f2a807671bcd3967efd838b8ad6998d7adbc76aefe1b6724d0ac2de73ce3a0e8"
  }
 }
