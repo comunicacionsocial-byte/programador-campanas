@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 4          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 5          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -848,7 +848,9 @@ def buscar_actualizacion():
                        if e.code == 404 else f"GitHub respondió con el error {e.code}")
         return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-        novedad.update(version=None, error=str(e) if type(e) is ValueError else "No se pudo consultar. Revisa tu internet")
+        novedad.update(version=None, error=str(e) if type(e) is ValueError else
+                       "No se pudo consultar GitHub. Revisa tu internet o si la red de la oficina lo bloquea. Detalle: "
+                       + str(getattr(e, "reason", None) or type(e).__name__)[:200])
         return None
     novedad.update(version=v if v > PROGRAMA else None, novedades=str(m.get("novedades", ""))[:600], error="")
     return m if v > PROGRAMA else None

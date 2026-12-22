@@ -1,9 +1,9 @@
 {
- "version": 4,
- "novedades": "Actualizaciones automáticas",
+ "version": 5,
+ "novedades": "Ahora la ventana de actualizaciones muestra con claridad el resultado de la búsqueda.",
  "archivos": {
-  "programador.py": "ea6b0a354ddd454ee4d5e36b70d559d8067ffa876511d13c36d8edf33feaf9b6",
-  "interfaz.html": "b55d0977d59c7e83b01050a951fed3daa3c295ef3f13a48fd5d81c6b1649b8e5",
+  "programador.py": "b8897085786b6784a9953c79fad847aa4937aaba008fb36700d59a4c30b90097",
+  "interfaz.html": "4813f09acdbc2bbf3209157f853247520515ebea9d9b3be3f2935a1ffd78dd35",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
   "LEEME.txt": "210aa5960e14b99d621e06ca98c576e017e6720b5b4d5120aab73df035fb2765"
  }

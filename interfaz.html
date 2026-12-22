@@ -106,8 +106,13 @@ async function actualizar(){toast('Descargando y comprobando la versión nueva�
  throw Error('El programa no volvió a abrir. Ábrelo con «iniciar».')}
 $('#bVer').onclick=()=>{const V=E.version;abrir(`<h2>Actualizaciones</h2><p>Tienes la versión ${V.actual}. Al actualizar se conservan tus campañas, tu calendario, tu tono y tu cuenta.</p><p id="ve" class="${V.error?'aviso':'nota'}">${h(V.error||(V.version?'Hay una versión nueva: '+V.version+'. '+V.novedades:V.repo?'Estás al día.':'Falta indicar el repositorio de GitHub.'))}</p>
  <label for="re">Repositorio de GitHub</label><input id="re" value="${h(V.repo)}" placeholder="usuario/programador-campanas"><label class="in" style="margin-top:10px"><input type="checkbox" id="au" ${V.auto?'checked':''}>Instalar las versiones nuevas al abrir el programa</label>
+ <div id="vr" class="franja" role="status" style="margin-top:12px" hidden></div>
  <div class="pie"><span class="sep"></span>${cerrar}<button type="button" id="gu">Guardar y buscar</button><button type="button" class="p" id="ac2" ${V.version?'':'hidden'}>Actualizar ahora</button></div>`);
- $('#gu').onclick=hacer(async()=>{await api('/api/repo',{repo:$('#re').value,auto:$('#au').checked});await pintar();$('#bVer').onclick()});$('#ac2').onclick=hacer(actualizar)};
+ $('#gu').onclick=hacer(async()=>{const m=$('#vr');m.className='franja';m.hidden=false;m.textContent='Buscando en GitHub…';
+  let r;try{r=await api('/api/repo',{repo:$('#re').value,auto:$('#au').checked})}catch(e){m.className='franja ojo';m.textContent=e.message;return}
+  await pintar();if(r.error){m.className='franja ojo';m.textContent=r.error;return}
+  if(r.version){m.textContent='Guardado. Hay una versión nueva: '+r.version+'. Pulsa «Actualizar ahora».';$('#ac2').hidden=false;$('#ve').textContent=r.novedades;return}
+  dlg.close();toast(r.repo?'Guardado. Estás al día: tienes la versión '+r.actual:'Guardado. Sin repositorio no se buscarán actualizaciones')});$('#ac2').onclick=hacer(actualizar)};
 const mover=n=>()=>{const [a,m]=mes.split('-');mes=iso(new Date(a,m-1+n,1)).slice(0,7);hacer(pintar)()};
 $('#ant').onclick=mover(-1);$('#sig').onclick=mover(1);
 $('#bLeer').onclick=hacer(async()=>{await leer();await pintar();toast('Carpetas leídas')});
