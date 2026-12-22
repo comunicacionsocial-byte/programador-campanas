@@ -1,10 +1,10 @@
 {
- "version": 5,
- "novedades": "Ahora la ventana de actualizaciones muestra con claridad el resultado de la búsqueda.",
+ "version": 6,
+ "novedades": "Agrupa imágenes en una publicación, escribe el texto de cada material y prepara la IA con un botón. Corrige «Tono institucional», que no abría sin Ollama.",
  "archivos": {
-  "programador.py": "b8897085786b6784a9953c79fad847aa4937aaba008fb36700d59a4c30b90097",
-  "interfaz.html": "4813f09acdbc2bbf3209157f853247520515ebea9d9b3be3f2935a1ffd78dd35",
+  "programador.py": "7383f87e9dbd08056cdeeadb3f9426d9e1d4ffd3ab0ef8192ad93e00ac133ada",
+  "interfaz.html": "13e6be112ef094d1e2b65e32ac433800c842100164174662fc0bd1f7230b1dd4",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "210aa5960e14b99d621e06ca98c576e017e6720b5b4d5120aab73df035fb2765"
+  "LEEME.txt": "e41cedcd9afb9875b61092deeb1cc2262c6a5db119a5ac78c46cd3dc3ff328b3"
  }
 }

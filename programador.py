@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 5          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 6          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -134,7 +134,10 @@ def archivos_de(rel):
     return fs
 
 def rel(p):
-    return p.relative_to(CARPETA).as_posix()
+    try:
+        return p.relative_to(CARPETA).as_posix()
+    except ValueError:
+        return p.relative_to(CARPETA.resolve()).as_posix()
 
 def recortes_de(archivo):
     return {r["red"]: json.loads(r["caja"]) for r in filas("SELECT red,caja FROM recortes WHERE archivo=?", archivo)}
@@ -229,7 +232,7 @@ def materiales(campana):
             tipo = "reel" if vids else "imagen"
             if vids and len(fs) > 1:
                 problema = "La carpeta mezcla video con otros archivos: deja un solo video, o solo imágenes"
-            txts = [t for t in visibles(x) if t.suffix.lower() == ".txt"]
+            txts = sorted((t for t in visibles(x) if t.suffix.lower() == ".txt"), key=lambda t: t.name.lower() != "texto.txt")
             texto = leer_texto(txts[0]) if txts else comun
         elif x.suffix.lower() in IMG | VID:
             fs, tipo = [x], "reel" if x.suffix.lower() in VID else "imagen"
@@ -524,12 +527,12 @@ def ollama(ruta, datos=None, espera=900):
         except Exception:
             msg = str(e.code)
         if e.code == 404:
-            raise ValueError("Falta descargar el modelo de redacción. Ábrelo en «Tono institucional»")
+            raise ValueError("Falta descargar la IA. Pulsa «Preparar la IA»")
         raise ValueError("La IA local respondió con un error: " + str(msg))
     except TimeoutError:
         raise ValueError("La IA local tardó demasiado. Prueba con un modelo más pequeño")
     except OSError:
-        raise ValueError("No encuentro Ollama en esta computadora. Ábrelo o instálalo (mira «Tono institucional»)")
+        raise ValueError("La IA no está abierta en esta computadora. Pulsa «Preparar la IA»")
 
 def imagenes_ia(d):
     if d.get("cuadro"):                                   # fotograma del reel, lo captura el navegador
@@ -605,34 +608,184 @@ def estado_ia():
         with ollama("/api/tags", espera=4) as r:
             return {"ok": True, "modelos": [m["name"] for m in json.loads(r.read())["models"]], "descarga": descarga}
     except ValueError as e:
-        return {"ok": False, "error": str(e), "modelos": [], "descarga": descarga}
+        return {"ok": False, "motivo": str(e), "modelos": [], "descarga": descarga}
+
+def bajar_modelo(nombre):
+    with ollama("/api/pull", {"model": nombre}) as r:
+        for linea in r:
+            e = json.loads(linea)
+            if e.get("error"):
+                raise ValueError(e["error"])
+            if e.get("total"):
+                descarga["detalle"] = f"Descargando la IA: {100 * e.get('completed', 0) // e['total']} %"
+            elif e.get("status") != "success":
+                descarga["detalle"] = "Preparando la IA"
+    guardar_tono({"modelo": nombre})
+
+def programa_ollama():
+    """Ruta del ejecutable de Ollama, si esta instalado."""
+    for p in (shutil.which("ollama"), Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
+              "/Applications/Ollama.app/Contents/Resources/ollama"):
+        if p and Path(p).is_file():
+            return str(p)
+
+def ollama_abierto(segundos):
+    fin = time.time() + segundos
+    while True:
+        if estado_ia()["ok"]:
+            return True
+        if time.time() > fin:
+            return False
+        time.sleep(1)
+
+def instalar_ollama():
+    if os.name != "nt" or not shutil.which("winget"):
+        raise ValueError("No pude instalar Ollama solo. Descárgalo de ollama.com/download, instálalo y vuelve a pulsar «Preparar la IA»")
+    descarga["detalle"] = "Instalando Ollama. Puede tardar varios minutos"
+    r = subprocess.run(["winget", "install", "-e", "--id", "Ollama.Ollama", "--silent", "--disable-interactivity",
+                        "--accept-package-agreements", "--accept-source-agreements"],
+                       capture_output=True, timeout=3600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode and not programa_ollama():
+        raise ValueError("Windows no dejó instalar Ollama. Descárgalo de ollama.com/download o pide ayuda a informática")
+
+def en_segundo_plano(tarea):
+    with candado:
+        if descarga["activa"]:
+            raise ValueError("La IA ya se está preparando")
+        descarga.update(activa=True, detalle="Empezando")
+    def correr():
+        try:
+            tarea()
+            descarga["detalle"] = "La IA está lista"
+        except Exception as e:
+            descarga["detalle"] = str(e) or type(e).__name__
+        finally:
+            descarga["activa"] = False
+    threading.Thread(target=correr, daemon=True).start()
+    return {}
 
 def descargar_modelo(d):
     nombre = d["modelo"].strip()
     if not re.fullmatch(r"[\w.:/-]+", nombre):
         raise ValueError("Nombre de modelo no válido")
-    if descarga["activa"]:
-        raise ValueError("Ya hay una descarga en curso")
-    descarga.update(activa=True, detalle="Iniciando descarga")
-    def bajar():
+    return en_segundo_plano(lambda: bajar_modelo(nombre))
+
+def preparar_ia(d):
+    """Un solo boton: instala Ollama si falta, lo abre y descarga el modelo."""
+    def tarea():
+        if not ollama_abierto(0):
+            if not programa_ollama():
+                instalar_ollama()
+            if not ollama_abierto(5):
+                descarga["detalle"] = "Abriendo Ollama"
+                ruta = programa_ollama()
+                if ruta:
+                    subprocess.Popen([ruta, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if not ollama_abierto(60):
+                    raise ValueError("Ollama está instalado, pero no abrió. Ábrelo desde el menú Inicio y vuelve a intentarlo")
+        if tono()["modelo"] not in estado_ia()["modelos"]:
+            bajar_modelo(tono()["modelo"])
+    return en_segundo_plano(tarea)
+
+# ---------------------------------------------------------------- textos y grupos de una campana
+def archivo_texto(material):
+    p = dentro(material)
+    return p / "texto.txt" if p.is_dir() else p.with_suffix(".txt")
+
+def guardar_texto_material(d):
+    """Guarda el texto junto al archivo y lo pone en sus borradores que tenian el texto anterior."""
+    m = next((m for m in materiales(d["material"].split("/")[0]) if m["material"] == d["material"]), None)
+    if not m:
+        raise ValueError("Ese material ya no existe")
+    texto = d["texto"].strip()
+    archivo_texto(m["material"]).write_text(texto, "utf-8")
+    return {"n": ejecutar("UPDATE publicaciones SET texto=?, ia=0 WHERE material=? AND estado='borrador' AND texto IN ('',?)",
+                          texto, m["material"], m["texto"])}
+
+def quitar_pendientes(materiales_, confirmado):
+    marcas = ",".join("?" * len(materiales_))
+    cond = f"material IN ({marcas}) AND estado IN ('borrador','aprobada','publicando')"
+    ps = filas("SELECT estado FROM publicaciones WHERE " + cond, *materiales_)
+    if any(p["estado"] == "publicando" for p in ps):
+        raise ValueError("Una de estas imágenes se está publicando. Prueba en un minuto")
+    if ps and not confirmado:
+        return len(ps)
+    ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE " + cond, *materiales_)
+    return 0
+
+def mover(cambios):
+    """Mueve archivos y conserva su historial y sus recortes. Si uno falla, deshace los anteriores."""
+    hechos = []
+    try:
+        for a, b in cambios:
+            if b.exists():
+                raise ValueError("Ya existe un archivo llamado " + b.name)
+            os.rename(a, b)
+            hechos.append((a, b))
+    except (OSError, ValueError) as e:
+        for a, b in reversed(hechos):
+            os.rename(b, a)
+        raise ValueError(str(e) if isinstance(e, ValueError) else "No se pudo mover un archivo. Ciérralo si está abierto en otro programa")
+    for a, b in hechos:
+        ejecutar("UPDATE publicaciones SET material=? WHERE material=?", rel(b), rel(a))
+        ejecutar("UPDATE OR REPLACE recortes SET archivo=? WHERE archivo=?", rel(b), rel(a))
+
+def agrupar(d):
+    """Junta varias imagenes sueltas en una sola publicacion (carrusel), en el orden elegido."""
+    camp, nombre = d["campana"], " ".join(d["nombre"].split())
+    if not nombre or len(nombre) > 60 or nombre[0] in "._~" or nombre[-1] == "." or re.search(r'[\\/:*?"<>|]', nombre):
+        raise ValueError("Escribe un nombre sencillo, sin signos como / : ? *")
+    ms = {m["material"]: m for m in materiales(camp)}
+    elegidos = list(dict.fromkeys(d["materiales"]))
+    if any(x not in ms or ms[x]["tipo"] != "imagen" or dentro(x).is_dir() for x in elegidos):
+        raise ValueError("Solo se pueden agrupar imágenes sueltas. Si ya están en un carrusel, sepáralo primero")
+    if not 2 <= len(elegidos) <= 10:
+        raise ValueError("Marca de 2 a 10 imágenes")
+    with candado:
+        carpeta = dentro(camp) / nombre
+        if carpeta.exists():
+            raise ValueError("Ya hay un material con ese nombre")
+        n = quitar_pendientes(elegidos, d.get("confirmado"))
+        if n:
+            return {"pendientes": n}
+        carpeta.mkdir()
+        cambios = []
+        for i, x in enumerate(elegidos, 1):
+            f = dentro(x)
+            cambios.append((f, carpeta / f"{i:02d}-{f.name}"))
+            if f.with_suffix(".txt").is_file():
+                cambios.append((f.with_suffix(".txt"), carpeta / f"{i:02d}-{f.stem}.txt"))
         try:
-            with ollama("/api/pull", {"model": nombre}) as r:
-                for linea in r:
-                    e = json.loads(linea)
-                    if e.get("error"):
-                        raise ValueError(e["error"])
-                    if e.get("total"):
-                        descarga["detalle"] = f"Descargando {100 * e.get('completed', 0) // e['total']} %"
-                    elif e.get("status") == "success":
-                        guardar_tono({"modelo": nombre})
-                        descarga["detalle"] = "Modelo listo"
-                    else:
-                        descarga["detalle"] = "Preparando el modelo"
-        except Exception as e:
-            descarga["detalle"] = "No se pudo descargar: " + str(e)
-        finally:
-            descarga["activa"] = False
-    threading.Thread(target=bajar, daemon=True).start()
+            mover(list(dict.fromkeys(cambios)))
+        except ValueError:
+            carpeta.rmdir()
+            raise
+        textos = list(dict.fromkeys(ms[x]["texto"] for x in elegidos))
+        (carpeta / "texto.txt").write_text(textos[0] if len(textos) == 1 else "", "utf-8")
+    return {"material": rel(carpeta)}
+
+def separar(d):
+    """Devuelve las imagenes de un carrusel a la campana, como publicaciones sueltas."""
+    carpeta = dentro(d["material"])
+    if not carpeta.is_dir() or carpeta.parent.parent != CARPETA.resolve():
+        raise ValueError("Ese material no es un carrusel")
+    with candado:
+        n = quitar_pendientes([d["material"]], d.get("confirmado"))
+        if n:
+            return {"pendientes": n}
+        cambios = [(f, carpeta.parent / re.sub(r"^\d\d-", "", f.name)) for f in carpeta.iterdir()
+                   if f.name != "texto.txt" and f.suffix.lower() in IMG | {".txt"} and not f.name.startswith(".")]
+        mover([(CARPETA / a.relative_to(CARPETA.resolve()), CARPETA / b.relative_to(CARPETA.resolve())) for a, b in cambios])
+        t = carpeta / "texto.txt"
+        if t.is_file() and leer_texto(t):
+            t.rename(carpeta.parent / f"_texto de {carpeta.name} {int(time.time())}.txt")      # no se pierde
+        elif t.is_file():
+            t.unlink()
+        try:
+            carpeta.rmdir()
+        except OSError:
+            pass
     return {}
 
 # ---------------------------------------------------------------- API de Meta
@@ -900,7 +1053,7 @@ def instalar_actualizacion(m):
 
 def actualizar_ahora(d):
     if descarga["activa"]:
-        raise ValueError("Espera a que termine la descarga del modelo de IA")
+        raise ValueError("Espera a que la IA termine de prepararse")
     m = buscar_actualizacion()
     if not m:
         raise ValueError(novedad["error"] or "Ya tienes la versión más reciente")
@@ -1050,7 +1203,8 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/elegidos": programar_elegidos, "/api/campana": crear_campana, "/api/repo": guardar_repo,
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
-         "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo,
+         "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}

@@ -24,6 +24,9 @@
    Imágenes: JPG o PNG de hasta 10 MB. Reels: MP4 vertical 9:16, de 3 a 90 segundos.
    La campaña EJEMPLO es solo para practicar y nunca se publica de verdad. Bórrala cuando quieras.
 
+   AGRUPAR: abre la campaña, marca de 2 a 10 imágenes y pulsa "Agrupar en una publicación".
+   "Escribir texto" guarda el texto de cada material para todas las veces que lo programes.
+
 3. PROGRAMAR
    A mano: abre la campaña, marca las carpetas o archivos y pon fecha y hora a cada uno.
    Automático: "Periodicidad automática", eliges semanas epidemiológicas, días y horas.
@@ -60,9 +63,10 @@
 
 6. TEXTOS CON TU TONO INSTITUCIONAL
    La IA corre en tu computadora con Ollama: es gratis, sin límite de textos ni cuentas.
-   a) Instala Ollama desde https://ollama.com/download y ábrelo.
-   b) En el programa: "Tono institucional", y pulsa "Descargar este modelo" (unos 3.3 GB, una sola vez).
-      Se recomiendan 8 GB de memoria o más. Sin tarjeta gráfica funciona, pero cada texto puede tardar minutos.
+   a) En una publicación o en "Tono institucional", pulsa "Preparar la IA". Instala Ollama y descarga
+      el modelo (unos 3.3 GB, una sola vez). Si Windows no lo permite, instala Ollama desde
+      https://ollama.com/download y vuelve a pulsar el botón.
+   b) Se recomiendan 8 GB de memoria o más. Sin tarjeta gráfica funciona, pero cada texto puede tardar minutos.
    c) En la misma pantalla escribe cómo debe sonar, el cierre fijo, los hashtags y las palabras a evitar.
       Pega de 3 a 5 textos que ya hayas publicado y que te gusten: la IA imita su estilo.
    d) En cada campaña llena "Datos oficiales para redactar los textos".
