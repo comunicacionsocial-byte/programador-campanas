@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Programador de campañas</title>
+<style>
+:root{--fondo:#f4f7fb;--hoja:#fff;--tinta:#142957;--suave:#53648a;--linea:#d3ddec;--ac:#142957;--cielo:#1f96d2;--ac2:#e4f2fb;--ojo:#a8330f;--ojo2:#fdeee8;--ok:#176a46}
+*{box-sizing:border-box}body{margin:0;background:var(--fondo);color:var(--tinta);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--hoja);border:1px solid #a6b6d1;border-radius:6px;padding:7px 13px;cursor:pointer}
+button:hover{border-color:var(--ac)}button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.mal{color:var(--ojo)}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid #1f96d2;outline-offset:1px}
+body{display:grid;grid-template-columns:286px minmax(0,1fr);min-height:100vh}
+aside{background:var(--ac);color:#fff;padding:24px 20px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.logo{width:100%;display:block}aside h1{font-size:15px;font-weight:400;margin:0;padding-top:12px;border-top:1px solid #ffffff38}aside h2{font-size:14px;font-weight:600;margin:8px 0}
+aside nav{margin-top:auto;border-top:1px solid #ffffff38;padding-top:10px}aside p{font-size:12px;color:#c3d3ee;margin:6px 0 0;overflow-wrap:anywhere}
+button.cielo{background:var(--cielo);border-color:var(--cielo);color:#071533;font-weight:600}button.cielo:hover{background:#4bb0e4}
+button.liso{background:none;border-color:transparent;color:#fff;padding:6px 0;text-align:left;display:block}button.liso:hover{text-decoration:underline;text-underline-offset:3px}
+aside :focus-visible{outline-color:#fff}
+.franja{padding:8px 14px;background:var(--ac2);border-radius:6px}#atencion{margin-bottom:12px}.franja.ojo{background:var(--ojo2);color:var(--ojo)}
+main{padding:20px 24px;min-width:0}.arriba{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.arriba .franja{flex:1 1 320px}
+h2{font-size:16px;margin:0 0 8px}
+.camp{display:block;width:100%;text-align:left;margin-bottom:8px;background:#ffffff14;border:0;border-left:5px solid var(--c);border-radius:0 6px 6px 0;padding:9px 11px;color:#fff}.camp:hover{background:#ffffff29}
+.camp b,.camp span{display:block;overflow-wrap:anywhere}.camp span{color:#c3d3ee;font-size:13px}.camp .aviso{color:#ffc7a8;margin:0}.nota{color:var(--suave);font-size:13px}.nota{overflow-wrap:anywhere}
+.barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.barra h2{font-size:21px;margin:0 auto 0 4px}.barra h2::first-letter{text-transform:uppercase}
+.rueda{overflow-x:auto}.cal{display:grid;grid-template-columns:58px repeat(7,minmax(112px,1fr));background:var(--linea);gap:1px;border:1px solid var(--linea);min-width:850px}
+.cal>div{background:var(--hoja);padding:6px;min-width:0}.cal .cab{font-size:13px;color:var(--suave);padding:5px 6px}
+.cal .se{border-left:4px solid var(--cielo)!important;background:var(--ac);color:#fff;text-align:center;padding-top:9px}.se small{display:block;font-size:11px}.se b{font-size:21px}
+.cal .dia{min-height:104px}.dia.fuera{background:#f7f9fc}.dia.fuera .num{color:#7785a3}.num{font-size:13px;font-weight:600}.hoy .num{background:var(--ac);color:#fff;border-radius:4px;padding:1px 6px}
+.efem{font-size:12px;color:var(--ac);line-height:1.25;margin:2px 0}
+.pub{display:grid;grid-template-columns:34px minmax(0,1fr);gap:6px;width:100%;margin-top:5px;padding:3px;text-align:left;font-size:12px;line-height:1.25;border:1px solid var(--linea);border-left:4px solid var(--c);border-radius:4px}
+.pub img,.pub .v{width:34px;height:42px;object-fit:cover;border-radius:2px;background:#142957;color:#fff;display:grid;place-items:center;font-size:11px}
+.pub span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.borrador{border-style:dashed;border-left-style:solid}.e-publicada{color:var(--ok)}.e-error,.e-revisar,.e-vencida{color:var(--ojo);font-weight:600}
+dialog{border:0;border-top:6px solid var(--cielo);border-radius:10px;padding:0;width:min(720px,94vw);max-height:92vh;color:inherit;box-shadow:0 12px 50px #14295755}dialog::backdrop{background:#0b1838b5}
+dialog form{padding:22px}dialog h2{font-size:20px;overflow-wrap:anywhere}.pie{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pie .sep{margin-right:auto}
+label{display:block;margin:10px 0 3px;font-weight:600;font-size:14px}label.in{display:inline-flex;gap:6px;font-weight:400;margin:4px 14px 4px 0;align-items:center}
+input:not([type=checkbox]),textarea,select{border:1px solid #a6b6d1;border-radius:6px;padding:7px 9px;background:#fff;width:100%}
+.fila{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0 12px}fieldset{border:1px solid var(--linea);border-radius:8px;margin:14px 0 0;padding:6px 14px 12px}legend{font-weight:600;padding:0 5px}
+.vista{display:flex;gap:8px;overflow-x:auto;background:#e8eef7;padding:8px;border-radius:6px}.vista img,.vista video{height:250px;border-radius:3px}
+.lista{max-height:44vh;overflow:auto;border:1px solid var(--linea);border-radius:8px;margin-top:12px}.mat{display:grid;grid-template-columns:20px 44px minmax(0,1fr) 205px;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--linea)}.mat img,.mat .v{width:44px;height:52px;object-fit:cover;border-radius:3px;background:#142957;color:#fff;display:grid;place-items:center;font-size:12px}.mat label{margin:0;overflow-wrap:anywhere}@media(max-width:600px){.mat{grid-template-columns:20px 44px minmax(0,1fr)}.mat input[type=datetime-local]{grid-column:1/-1}}
+.recorte{background:#0f1f44;border-radius:6px;padding:14px;text-align:center;margin-top:10px}.lienzo{position:relative;display:inline-block;overflow:hidden;touch-action:none;line-height:0;user-select:none}.lienzo img{max-width:100%;max-height:50vh;pointer-events:none}
+.caja{position:absolute;border:2px solid #fff;box-shadow:0 0 0 3000px #000a;cursor:move}.caja i{position:absolute;width:22px;height:22px;background:#fff;border:3px solid var(--ac);border-radius:50%}.caja i[data-e=no]{left:-3px;top:-3px;cursor:nwse-resize}.caja i[data-e=ne]{right:-3px;top:-3px;cursor:nesw-resize}.caja i[data-e=so]{left:-3px;bottom:-3px;cursor:nesw-resize}.caja i[data-e=se]{right:-3px;bottom:-3px;cursor:nwse-resize}
+.op{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.op button[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:#fff}.tira{display:flex;gap:6px;overflow-x:auto;margin-top:10px;padding:3px}.tira button{padding:2px;flex:none}.tira img{height:54px;display:block}.tira [aria-pressed=true]{outline:3px solid var(--ac)}.vista figure{margin:0;flex:none}.vista figcaption{font-size:12px;color:var(--suave)}
+.aviso{color:var(--ojo);margin:6px 0}#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--tinta);color:#fff;padding:11px 18px;border-radius:7px;max-width:90vw;z-index:9}
+[hidden]{display:none!important}
+.grupo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--ac2);border-left:4px solid var(--cielo);padding:9px 12px;margin-bottom:12px;position:sticky;top:0;z-index:3}.grupo .sep{margin-right:auto}.pub[aria-pressed=true]{background:#cfe9f8;outline:3px solid var(--cielo)}
+.filtros{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.filtros button{padding:4px 11px;font-size:13px}.filtros [aria-pressed=true]{background:var(--ac2);border-color:var(--cielo);font-weight:600}
+.ia{background:var(--ac2);border-left:4px solid var(--cielo);padding:10px 12px;margin-top:8px}.ia .op{margin-top:8px}.ia .op button{padding:4px 10px;font-size:13px}.ia .linea{display:flex;gap:6px;margin-top:8px}.ej{display:flex;gap:8px;align-items:start;border-bottom:1px solid var(--linea);padding:8px 0;font-size:13px}.ej div{flex:1;white-space:pre-wrap;max-height:84px;overflow:auto}
+@media(max-width:850px){body{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto}.logo{max-width:280px}aside nav{margin-top:0}main{padding:14px}}
+</style></head><body>
+<aside><img class="logo" src="/logo-blanco.png" alt="Dirección Departamental de Redes Integradas de Servicios de Salud, Jalapa">
+<h1>Programador de campañas</h1><button id="bNueva" class="cielo">Nueva campaña</button><button id="bSubir" class="liso" style="padding:0">Subir una carpeta</button>
+<section><h2>Campañas</h2><div id="camps"></div><button id="bLeer" class="liso">Volver a leer carpetas</button></section>
+<nav><button id="bTono" class="liso">Tono institucional</button><button id="bConectar" class="liso">Conectar Meta</button><button id="bVer" class="liso">Actualizaciones</button><p id="cuenta"></p><p id="ruta"></p></nav></aside>
+<main><div class="arriba"><div id="franja" class="franja"></div><button id="bModo"></button><button id="bPausa"></button></div><div id="atencion" class="franja ojo" hidden></div>
+<div id="nueva" class="franja" style="margin-bottom:12px" hidden></div>
+<div class="barra"><button id="ant" aria-label="Mes anterior">‹</button><button id="sig" aria-label="Mes siguiente">›</button><h2 id="mes"></h2><button id="elegir">Seleccionar</button><button id="faltan"></button><button id="aprobar" class="p"></button></div>
+<div class="filtros" id="filtros" role="group" aria-label="Filtrar el calendario"></div>
+<div class="grupo" id="grupo" hidden><b id="gn"></b><button id="gt1">Todas las visibles</button><button id="gt0">Ninguna</button><span class="sep"></span><button id="ga">Aleatorizar fechas</button><button id="gq" class="mal">Quitar</button><button id="gp" class="p">Aprobar</button></div>
+<div class="rueda"><div class="cal" id="cal"></div></div></main>
+<dialog id="dlg"><form method="dialog" id="f"></form></dialog><div id="toast" role="status" hidden></div>
+<script>
+const $=s=>document.querySelector(s),f=$('#f'),dlg=$('#dlg');
+const h=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const DIAS=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'],COL=['#1f96d2','#6f8fd8','#12b0bd','#9cc9ea','#4a6fb0','#7fa8b8','#b7b9e6','#8b99b5'];
+const EST={borrador:'Borrador',aprobada:'Aprobada',publicando:'Publicando…',publicada:'Publicada',simulada:'Simulada',error:'Error',revisar:'Revisar',vencida:'No salió'};
+let mes,E,C=[],tt,filtro='',parar=null,modo=false,sel=new Set;
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+mes=iso(new Date()).slice(0,7);
+const toast=t=>{(dlg.open?dlg:document.body).append($('#toast'));$('#toast').textContent=t;$('#toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>$('#toast').hidden=true,7000)};
+async function api(r,d){let x;try{x=await fetch(r,d?{method:'POST',headers:{'X-Programador':'1'},body:JSON.stringify(d)}:{})}catch{throw Error('El programa está cerrado. Ábrelo de nuevo con «iniciar».')}
+ const j=await x.json();if(j.error)throw Error(j.error);return j}
+const hacer=fn=>async ev=>{ev?.preventDefault?.();const b=ev?.currentTarget;if(b?.tagName==='BUTTON')b.disabled=true;try{await fn()}catch(e){toast(e.message)}finally{if(b)b.disabled=false}};
+const color=n=>{const i=C.findIndex(c=>c.nombre===n);return COL[(i<0?7:i)%8]};
+const media=p=>'/media?p='+encodeURIComponent(p);
+async function leer(){C=await api('/api/campanas');
+ $('#camps').innerHTML=C.map((c,i)=>`<button class="camp" data-i="${i}" style="--c:${COL[i%8]}"><b>${h(c.nombre)}</b><span>Posts: ${c.imagenes}, reels: ${c.reels}</span><span>${c.regla?h(c.regla.inicio)+' a '+h(c.regla.fin):'Sin periodicidad'}</span>${c.avisos.length?`<span class="aviso">${c.avisos.length} aviso(s)</span>`:''}</button>`).join('')||'<p>Todavía no hay campañas. Crea la primera con «Nueva campaña».</p>';
+ document.querySelectorAll('.camp').forEach(b=>b.onclick=()=>verCamp(C[b.dataset.i]))}
+async function pintar(){E=await api('/api/mes?mes='+mes);const g=E.config;
+ $('#cuenta').textContent=g.conectado?g.pagina+(g.ig?' y @'+g.ig:' (sin Instagram)'):'Sin cuenta conectada';
+ $('#bConectar').textContent=g.conectado?'Cambiar cuenta':'Conectar Meta';
+ $('#bModo').textContent=g.prueba?'Activar publicación real':'Volver a modo de prueba';
+ $('#bPausa').textContent=g.pausado?'Reanudar':'Pausar todo';
+ $('#franja').className='franja'+(g.pausado?' ojo':'');
+ $('#franja').textContent=g.pausado?'En pausa: no se publicará nada hasta que reanudes.':g.prueba?'Modo de prueba: puedes planificar y aprobar, pero nada se envía a las redes.':'Publicación real activada: lo aprobado saldrá a su hora mientras el programa esté abierto.';
+ $('#atencion').hidden=!E.atencion.length;
+ $('#atencion').innerHTML=E.atencion.length?`<b>${E.atencion.length} publicación(es) necesitan atención:</b> `+E.atencion.slice(0,3).map(a=>h(a.campana)+' ('+h(a.cuando.replace('T',' '))+')').join(', '):'';
+ const V=E.version;$('#bVer').textContent='Versión '+V.actual+(V.version?': hay una nueva':'');$('#nueva').hidden=!V.version;$('#nueva').innerHTML=V.version?`<b>Hay una versión nueva (${V.version}).</b> ${h(V.novedades)} <button id="act" class="p" style="margin-left:8px">Actualizar ahora</button>`:'';if(V.version)$('#act').onclick=hacer(actualizar);
+ $('#ruta').textContent='Carpeta: '+E.carpeta;
+ const [a,m]=mes.split('-');$('#mes').textContent=new Date(a,m-1,1).toLocaleDateString('es',{month:'long',year:'numeric'});
+ const M=E.pubs.filter(p=>p.cuando.startsWith(mes)),FI={'':['Todas',p=>1],sin:['Sin texto',p=>!p.texto],ia:['Texto por revisar',p=>p.ia&&p.estado==='borrador'],borrador:['Borradores',p=>p.estado==='borrador'],aprobada:['Aprobadas',p=>p.estado==='aprobada'],publicada:['Publicadas',p=>p.estado==='publicada'],mal:['Con problemas',p=>['error','revisar','vencida'].includes(p.estado)]};
+ $('#filtros').innerHTML=Object.entries(FI).map(([k,[n,t]])=>`<button data-f="${k}" aria-pressed="${k===filtro}">${n} ${M.filter(t).length}</button>`).join('');$('#filtros').querySelectorAll('button').forEach(b=>b.onclick=()=>{filtro=b.dataset.f;hacer(pintar)()});
+ const vac=vacias();$('#faltan').hidden=!vac.length&&!parar;if(!parar)$('#faltan').textContent=`Escribir ${vac.length} textos que faltan`;
+ const nb=M.filter(p=>p.estado==='borrador'&&!p.ia).length;$('#aprobar').hidden=!nb;$('#aprobar').textContent=`Aprobar ${nb} borradores del mes`;
+ let s='<div class="cab">Semana</div>'+DIAS.map(d=>`<div class="cab">${d}</div>`).join('');
+ E.dias.forEach((d,i)=>{if(i%7===0)s+=`<div class="se" title="Semana epidemiológica ${d.se[1]} de ${d.se[0]}"><small>SE</small><b>${d.se[1]}</b><small>${d.se[0]}</small></div>`;
+  s+=`<div class="dia ${d.delmes?'':'fuera'} ${d.fecha===E.hoy?'hoy':''}"><span class="num">${+d.fecha.slice(8)}</span>${d.fechas.map(x=>`<div class="efem">${h(x)}</div>`).join('')}`+
+  E.pubs.filter(p=>p.cuando.startsWith(d.fecha)&&FI[filtro][1](p)).map(p=>`<button class="pub ${p.estado}" data-id="${p.id}" style="--c:${color(p.campana)}">${p.tipo==='reel'?'<div class="v">Reel</div>':p.archivos[0]?`<img loading="lazy" alt="" src="${h(media(p.archivos[0]))}">`:'<div class="v">?</div>'}<div><span><b>${p.cuando.slice(11)}</b>${p.archivos.length>1?' ('+p.archivos.length+')':''}</span><span>${h(p.campana)}</span><span class="e-${p.estado}">${EST[p.estado]}${p.avisos.length?' (!)':''}</span></div></button>`).join('')+'</div>'});
+ $('#cal').innerHTML=s;document.querySelectorAll('.pub').forEach(b=>{const id=+b.dataset.id;if(modo)b.setAttribute('aria-pressed',sel.has(id));b.onclick=()=>{if(!modo)return editarPub(E.pubs.find(p=>p.id===id));sel.has(id)?sel.delete(id):sel.add(id);b.setAttribute('aria-pressed',sel.has(id));contar()}});contar()}
+const contar=()=>{const v=new Set(E.pubs.map(p=>p.id));[...sel].forEach(i=>v.has(i)||sel.delete(i));$('#grupo').hidden=!modo;$('#elegir').textContent=modo?'Terminar selección':'Seleccionar';$('#gn').textContent=sel.size?sel.size+' seleccionadas':'Toca las publicaciones que quieras';['ga','gq','gp'].forEach(k=>$('#'+k).disabled=!sel.size)};
+const marcar=si=>{document.querySelectorAll('.pub').forEach(b=>{const id=+b.dataset.id;if(si)sel.add(id);else sel.delete(id);b.setAttribute('aria-pressed',si)});contar()};
+$('#elegir').onclick=()=>{modo=!modo;sel.clear();hacer(pintar)()};$('#gt1').onclick=()=>marcar(true);$('#gt0').onclick=()=>{sel.clear();marcar(false)};
+const grupo=(accion,dicho)=>async()=>{try{if(accion==='quitar'&&!confirm('¿Quitar '+sel.size+' publicaciones del calendario? Los archivos no se borran.'))return;if(accion==='aprobar'&&!conTexto(E.pubs.filter(p=>sel.has(p.id))))return;const r=await api('/api/grupo',{accion,ids:[...sel]});await pintar();toast(r.n+' '+dicho+(r.omitidas?'. '+r.omitidas+' no cambiaron'+(accion==='aprobar'?' (ya aprobadas, pasadas o con texto por revisar)':' (publicadas, pasadas o sin otra con quien intercambiar)'):''))}catch(e){toast(e.message)}};
+$('#ga').onclick=grupo('aleatorizar','publicaciones mezcladas');$('#gq').onclick=grupo('quitar','quitadas');$('#gp').onclick=grupo('aprobar','aprobadas');
+async function actualizar(){toast('Descargando y comprobando la versión nueva…');const r=await api('/api/actualizar',{});
+ if(!r.solo)return toast('Versión '+r.version+' instalada. Abre de nuevo el programa con «iniciar».');
+ toast('Versión '+r.version+' instalada. Reiniciando…');for(let i=0;i<60;i++){await new Promise(ok=>setTimeout(ok,1500));try{const e=await api('/api/mes?mes='+mes);if(e.version.actual===r.version)return location.reload()}catch{}}
+ throw Error('El programa no volvió a abrir. Ábrelo con «iniciar».')}
+$('#bVer').onclick=()=>{const V=E.version;abrir(`<h2>Actualizaciones</h2><p>Tienes la versión ${V.actual}. Al actualizar se conservan tus campañas, tu calendario, tu tono y tu cuenta.</p><p id="ve" class="${V.error?'aviso':'nota'}">${h(V.error||(V.version?'Hay una versión nueva: '+V.version+'. '+V.novedades:V.repo?'Estás al día.':'Falta indicar el repositorio de GitHub.'))}</p>
+ <label for="re">Repositorio de GitHub</label><input id="re" value="${h(V.repo)}" placeholder="usuario/programador-campanas"><label class="in" style="margin-top:10px"><input type="checkbox" id="au" ${V.auto?'checked':''}>Instalar las versiones nuevas al abrir el programa</label>
+ <div class="pie"><span class="sep"></span>${cerrar}<button type="button" id="gu">Guardar y buscar</button><button type="button" class="p" id="ac2" ${V.version?'':'hidden'}>Actualizar ahora</button></div>`);
+ $('#gu').onclick=hacer(async()=>{await api('/api/repo',{repo:$('#re').value,auto:$('#au').checked});await pintar();$('#bVer').onclick()});$('#ac2').onclick=hacer(actualizar)};
+const mover=n=>()=>{const [a,m]=mes.split('-');mes=iso(new Date(a,m-1+n,1)).slice(0,7);hacer(pintar)()};
+$('#ant').onclick=mover(-1);$('#sig').onclick=mover(1);
+$('#bLeer').onclick=hacer(async()=>{await leer();await pintar();toast('Carpetas leídas')});
+const conTexto=L=>{const n=L.filter(p=>p.estado==='borrador'&&!p.ia&&!p.texto).length;return !n||confirm(n+' publicaciones no tienen texto y saldrán solo con la imagen o el video. ¿Aprobar de todos modos?')};
+$('#aprobar').onclick=hacer(async()=>{if(!conTexto(E.pubs.filter(p=>p.cuando.startsWith(mes))))return;const r=await api('/api/aprobar',{mes});await pintar();toast(r.n+' publicaciones aprobadas')});
+$('#bPausa').onclick=hacer(async()=>{await api('/api/ajustes',{pausado:!E.config.pausado});await pintar()});
+$('#bModo').onclick=hacer(async()=>{if(E.config.prueba&&!confirm('Desde ahora, todo lo aprobado se publicará de verdad en '+(E.config.pagina||'tu cuenta')+'. ¿Continuar?'))return;await api('/api/ajustes',{prueba:!E.config.prueba});await pintar()});
+const vacias=()=>[...new Map(E.pubs.filter(p=>p.estado==='borrador'&&!p.texto&&p.cuando.startsWith(mes)&&p.archivos.length).map(p=>[p.material,p])).values()];
+const cuadro=src=>new Promise(ok=>{const v=document.createElement('video'),fin=x=>{clearTimeout(t);v.removeAttribute('src');v.load();ok(x)},t=setTimeout(()=>fin(null),9000);v.muted=true;v.preload='auto';v.onerror=()=>{clearTimeout(t);ok(null)};v.onloadeddata=()=>{v.currentTime=Math.min(1.5,(v.duration||2)/2)};v.onseeked=()=>{const k=Math.min(1,1024/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');c.width=v.videoWidth*k;c.height=v.videoHeight*k;c.getContext('2d').drawImage(v,0,0,c.width,c.height);v.onseeked=null;v.onerror=null;fin(c.toDataURL('image/jpeg',.88))};v.src=src});
+const pedirTexto=async(p,texto,instruccion)=>(await api('/api/texto',{campana:p.campana,material:p.material,texto,instruccion,cuadro:p.tipo==='reel'?await cuadro(media(p.archivos[0])):null})).texto;
+$('#faltan').onclick=async()=>{if(parar){parar.si=true;$('#faltan').textContent='Deteniendo…';return}const L=vacias(),yo=parar={si:false};let n=0,er='';
+ for(const p of L){if(yo.si)break;$('#faltan').textContent=`Escribiendo ${n+1} de ${L.length}. Detener`;try{await api('/api/generado',{material:p.material,texto:await pedirTexto(p,'','')});n++;await pintar()}catch(e){er=e.message;break}}
+ parar=null;await hacer(pintar)();toast(er||n+' textos escritos. Revísalos antes de aprobar.')};
+$('#bTono').onclick=hacer(async()=>{let [t,ia]=await Promise.all([api('/api/tono'),api('/api/ia')]);const ta=(k,n,r,a='')=>`<label for="t_${k}">${n}</label>${a?`<p class="nota" style="margin:0 0 4px">${a}</p>`:''}<textarea id="t_${k}" rows="${r}">${h(t[k])}</textarea>`;
+ abrir(`<h2>Tono institucional</h2><p>El programa redacta siguiendo estas indicaciones e imitando tus ejemplos aprobados.</p>
+ ${ta('institucion','Institución',2)}${ta('tono','Cómo debe sonar',4)}${ta('publico','A quién le hablas',2)}${ta('largo','Largo del texto',1)}${ta('evitar','Palabras o expresiones que no se usan',2,'Sepáralas con comas.')}${ta('cierre','Cierre fijo',2,'Se agrega exactamente igual al final de cada texto generado.')}${ta('hashtags','Hashtags fijos',1)}
+ <fieldset><legend>Ejemplos aprobados</legend><p class="nota">Pega textos que ya publicaste y que suenen como quieres. Se usan los 5 más recientes.</p><div id="ejs"></div><textarea id="ejn" rows="4" aria-label="Nuevo ejemplo" placeholder="Pega aquí un texto"></textarea><button type="button" id="eja" style="margin-top:6px">Agregar ejemplo</button></fieldset>
+ <fieldset><legend>IA en esta computadora</legend><div id="iae"></div><label for="mo">Modelo</label><input id="mo" list="mos" value="${h(t.modelo)}"><datalist id="mos"></datalist><button type="button" id="baja" style="margin-top:8px">Descargar este modelo</button></fieldset>
+ <div class="pie"><span class="sep"></span>${cerrar}<button type="button" class="p" id="gt">Guardar tono</button></div>`);
+ const ej=[...t.ejemplos],pe=()=>{$('#ejs').innerHTML=ej.map((e,i)=>`<div class="ej"><div>${h(e)}</div><button type="button" data-q="${i}">Quitar</button></div>`).join('');$('#ejs').querySelectorAll('button').forEach(b=>b.onclick=()=>{ej.splice(b.dataset.q,1);pe()})};pe();
+ const agregar=()=>{const v=$('#ejn').value.trim();if(v){ej.push(v);$('#ejn').value='';pe()}};$('#eja').onclick=agregar;
+ const pi=()=>{if(!$('#iae'))return;const hay=ia.modelos.includes($('#mo').value);$('#iae').innerHTML=ia.ok?`<p class="${hay?'nota':'aviso'}">${ia.descarga.activa||ia.descarga.detalle?h(ia.descarga.detalle):hay?'Lista para redactar.':'Ollama está abierto, pero falta descargar el modelo (unos 3.3 GB el recomendado).'}</p>`:`<p class="aviso">${h(ia.error)}</p><p class="nota">Descárgalo gratis de <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a>, ábrelo y vuelve aquí.</p>`;$('#mos').innerHTML=ia.modelos.map(m=>`<option value="${h(m)}">`).join('');$('#baja').hidden=!ia.ok||hay||ia.descarga.activa};pi();$('#mo').oninput=pi;
+ const ver=async()=>{if(!dlg.open||!$('#iae'))return;ia=await api('/api/ia').catch(()=>ia);pi();if(ia.descarga.activa||!ia.ok)setTimeout(ver,2500)};if(ia.descarga.activa||!ia.ok)setTimeout(ver,2500);
+ $('#baja').onclick=hacer(async()=>{await api('/api/modelo',{modelo:$('#mo').value});await ver()});
+ $('#gt').onclick=hacer(async()=>{agregar();const d={ejemplos:ej,modelo:$('#mo').value};for(const k of ['institucion','tono','publico','largo','evitar','cierre','hashtags'])d[k]=$('#t_'+k).value;await api('/api/tono',d);dlg.close();toast('Tono guardado')})});
+const cerrar='<button type="button" id="x">Cerrar</button>';
+function abrir(html){f.innerHTML=html;f.onsubmit=e=>e.preventDefault();$('#x').onclick=()=>dlg.close();if(!dlg.open)dlg.showModal();dlg.scrollTop=0}
+const FOR={fb:[['Original',null],['Libre',0],['1:1',1],['4:5',.8],['1.91:1',1.91]],ig:[['Original',null],['4:5 vertical',.8],['1:1 cuadrado',1],['1.91:1 horizontal',1.91]]};
+async function recortar(m,volver){const D=await api('/api/recortes?material='+encodeURIComponent(m)),A=Object.keys(D),dim={};let red='ig',k=0;
+ await Promise.all(A.map(a=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>{dim[a]=i.naturalWidth/i.naturalHeight;ok()};i.onerror=()=>no(Error('No se pudo abrir '+a));i.src=media(a)})));
+ abrir(`<h2>Recortar fotos</h2><div class="op" id="redes"><button type="button" data-r="ig">Instagram</button><button type="button" data-r="fb">Facebook</button></div><div class="op" id="fo"></div>
+ <div class="recorte"><div class="lienzo" id="li"><img id="ri" alt="Foto que se recorta"><div class="caja" id="ca" tabindex="0" aria-label="Zona visible. Muévela con las flechas"><i data-e="no"></i><i data-e="ne"></i><i data-e="so"></i><i data-e="se"></i></div></div></div>
+ <div class="tira" id="ti"></div><p class="nota" id="no"></p><div class="pie"><span class="sep"></span>${cerrar}<button type="button" class="p" id="gr">Guardar recortes</button></div>`);
+ $('#x').textContent='Volver sin guardar';$('#x').onclick=volver;
+ const cur=()=>D[A[k]][red],centro=(a,r)=>{const q=r/dim[a];return q>=1?[0,(1-1/q)/2,1,1/q]:[(1-q)/2,0,q,1]};
+ const forma=()=>{const c=cur();if(!c)return null;const r=c[2]/c[3]*dim[A[k]],x=FOR[red].find(o=>o[1]&&Math.abs(o[1]-r)<.012);return libre[A[k]]&&red==='fb'?0:x?x[1]:0};const libre={};
+ const dibujar=()=>{const a=A[k],c=cur(),fo=forma();$('#redes').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===red));
+  $('#fo').innerHTML=FOR[red].map((o,i)=>`<button type="button" data-i="${i}" aria-pressed="${o[1]===fo}">${o[0]}</button>`).join('');
+  $('#fo').querySelectorAll('button').forEach(b=>b.onclick=()=>{const r=FOR[red][b.dataset.i][1];(red==='ig'?A:[a]).forEach(z=>{libre[z]=red==='fb'?r===0:libre[z];D[z][red]=r===null?null:r===0?(D[z][red]||[.05,.05,.9,.9]):centro(z,r)});dibujar()});
+  if($('#ri').getAttribute('src')!==media(a))$('#ri').src=media(a);$('#ca').hidden=!c;if(c)poner();
+  $('#ti').hidden=A.length<2;$('#ti').innerHTML=A.map((z,i)=>`<button type="button" data-i="${i}" aria-label="Foto ${i+1}" aria-pressed="${i===k}"><img alt="" src="${h(media(z))}"></button>`).join('');$('#ti').querySelectorAll('button').forEach(b=>b.onclick=()=>{k=+b.dataset.i;dibujar()});
+  const mal=red==='ig'&&!c&&(dim[a]<.8||dim[a]>1.91);$('#no').className=mal?'aviso':'nota';
+  $('#no').textContent=mal?'Instagram no acepta la proporción original de esta foto. Elige un formato.':red==='ig'?(A.length>1?'En un carrusel, el formato se aplica a todas las fotos. Puedes mover el recorte de cada una.':'Arrastra el recuadro para moverlo y las esquinas para cambiar el tamaño.'):'Facebook acepta la foto original. Recórtala solo si quieres.'};
+ const poner=()=>{const c=cur(),s=$('#ca').style;[s.left,s.top,s.width,s.height]=c.map(v=>v*100+'%')};
+ $('#redes').querySelectorAll('button').forEach(b=>b.onclick=()=>{red=b.dataset.r;dibujar()});
+ const lim=(v,a,b)=>Math.min(b,Math.max(a,v));
+ $('#ca').onpointerdown=ev=>{ev.preventDefault();$('#ca').focus();$('#ca').setPointerCapture(ev.pointerId);const e=ev.target.dataset.e,o=[...cur()],R=$('#li').getBoundingClientRect(),X=ev.clientX,Y=ev.clientY,fo=forma(),q=fo?fo/dim[A[k]]:0;
+  $('#ca').onpointermove=v=>{const dx=(v.clientX-X)/R.width,dy=(v.clientY-Y)/R.height,c=cur();
+   if(!e){c[0]=lim(o[0]+dx,0,1-o[2]);c[1]=lim(o[1]+dy,0,1-o[3])}
+   else{const iz=e[1]==='o',ar=e[0]==='n',mw=iz?o[0]+o[2]:1-o[0],mh=ar?o[1]+o[3]:1-o[1];let w=lim(o[2]+(iz?-dx:dx),.1,mw),t=lim(o[3]+(ar?-dy:dy),.1,mh);
+    if(q){w=Math.min(Math.abs(dx)>Math.abs(dy)?w:t*q,mw,mh*q);t=w/q}
+    c[2]=w;c[3]=t;c[0]=iz?o[0]+o[2]-w:o[0];c[1]=ar?o[1]+o[3]-t:o[1]}poner()};
+  $('#ca').onpointerup=$('#ca').onpointercancel=()=>$('#ca').onpointermove=null};
+ $('#ca').onkeydown=ev=>{const m={ArrowLeft:[-.01,0],ArrowRight:[.01,0],ArrowUp:[0,-.01],ArrowDown:[0,.01]}[ev.key];if(!m)return;ev.preventDefault();const c=cur();c[0]=lim(c[0]+m[0],0,1-c[2]);c[1]=lim(c[1]+m[1],0,1-c[3]);poner()};
+ $('#gr').onclick=hacer(async()=>{await api('/api/recortes',{cajas:D});await leer();await pintar();await volver();toast('Recortes guardados')});dibujar()}
+function verCamp(c,prev){const man=new Date(Date.now()+864e5);
+ abrir(`<h2>${h(c.nombre)}</h2><p>Marca las carpetas o archivos que quieres publicar y ponles fecha y hora.</p>
+ <div class="fila"><div><label for="v1">Primera fecha</label><input id="v1" type="date" value="${iso(man)}"></div><div><label for="v2">Hora</label><input id="v2" type="time" value="09:00"></div><div><label for="v3">Una cada (días)</label><input id="v3" type="number" min="0" max="365" value="1"></div></div>
+ <div class="pie" style="margin-top:10px"><button type="button" id="todo">Marcar todo</button><button type="button" id="llenar">Repartir fechas en orden</button><button type="button" id="azar">Repartir fechas al azar</button><button type="button" id="mas">Agregar archivos</button></div>
+ <div class="lista">${c.materiales.map((m,i)=>`<div class="mat"><input type="checkbox" id="m${i}" data-m="${i}" ${m.problema?'disabled':''}>${m.tipo==='reel'?'<div class="v">Reel</div>':`<img alt="" loading="lazy" src="${h(media(m.archivos[0]))}">`}<label for="m${i}">${h(m.nombre)}<span class="nota" style="display:block;font-weight:400">${m.tipo==='reel'?'Reel':m.n>1?'Carrusel de '+m.n:'Imagen'}</span>${m.problema?`<span class="aviso" style="font-weight:400">${h(m.problema)}</span>`:''}${m.tipo==='imagen'&&!m.problema?`<button type="button" data-rec="${i}" style="padding:2px 9px;font-size:13px">Recortar</button>`:''}</label><input type="datetime-local" aria-label="Fecha y hora de ${h(m.nombre)}" ${m.problema?'disabled':''}></div>`).join('')||'<p style="padding:0 12px">Esta campaña todavía no tiene imágenes ni videos. Usa «Agregar archivos».</p>'}</div>
+ <details style="margin-top:12px"><summary>Datos oficiales para redactar los textos</summary><label for="dat">Datos y mensajes de esta campaña</label><p class="nota" style="margin:0 0 4px">Síntomas, medidas, teléfonos, fechas y lugares confirmados. La IA solo debe usar estos.</p><textarea id="dat" rows="5"></textarea><label for="dah">Hashtags de la campaña</label><input id="dah"><button type="button" id="dag" style="margin-top:8px">Guardar datos</button></details>
+ <div style="margin-top:12px"><label class="in"><input type="checkbox" name="red" value="fb" checked>Facebook</label><label class="in"><input type="checkbox" name="red" value="ig" checked>Instagram</label></div>
+ <div class="pie"><button type="button" id="auto">Periodicidad automática</button><span class="sep"></span>${cerrar}<button type="button" id="ebo">Crear borradores</button><button type="button" class="p" id="eap">Aprobar y programar</button></div>`);
+ const cb=[...f.querySelectorAll('[data-m]')],fe=x=>x.closest('.mat').querySelector('[type=datetime-local]');
+ const llenar=az=>{const L=cb.filter(x=>x.checked);if(az)for(let i=L.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[L[i],L[j]]=[L[j],L[i]]}if(!$('#v1').value||!$('#v2').value)throw Error('Elige la primera fecha y la hora');L.forEach((x,i)=>{const d=new Date($('#v1').value+'T00:00');d.setDate(d.getDate()+i*(+$('#v3').value||0));fe(x).value=iso(d)+'T'+$('#v2').value})};
+ if(prev){cb.forEach(x=>{const e=prev.el[c.materiales[x.dataset.m].material];if(e){x.checked=e[0];fe(x).value=e[1]}});['v1','v2','v3'].forEach(z=>$('#'+z).value=prev[z]);f.querySelectorAll('[name=red]').forEach(x=>x.checked=prev.redes.includes(x.value))}
+ f.querySelectorAll('[data-rec]').forEach(b=>b.onclick=hacer(async()=>{const s={v1:$('#v1').value,v2:$('#v2').value,v3:$('#v3').value,redes:[...f.querySelectorAll('[name=red]:checked')].map(x=>x.value),el:Object.fromEntries(cb.map(x=>[c.materiales[x.dataset.m].material,[x.checked,fe(x).value]]))};
+  await recortar(c.materiales[b.dataset.rec].material,()=>verCamp(C.find(z=>z.nombre===c.nombre)||c,s))}));
+ cb.forEach(x=>fe(x).onchange=()=>{if(fe(x).value)x.checked=true});
+ $('#todo').onclick=()=>{const v=cb.some(x=>!x.checked&&!x.disabled);cb.forEach(x=>{if(!x.disabled)x.checked=v})};
+ for(const [k,az] of [['llenar',0],['azar',1]])$('#'+k).onclick=hacer(async()=>{if(!cb.some(x=>x.checked))throw Error('Primero marca las carpetas o archivos');llenar(az)});
+ $('#mas').onclick=()=>agregar(c);
+ $('#auto').onclick=()=>editarCamp(c);
+ api('/api/tono').then(t=>{const x=t.campanas[c.nombre];if(x&&$('#dat')){$('#dat').value=x.datos;$('#dah').value=x.hashtags}}).catch(e=>toast(e.message));
+ $('#dag').onclick=hacer(async()=>{await api('/api/datos',{nombre:c.nombre,datos:$('#dat').value,hashtags:$('#dah').value});toast('Datos guardados')});
+ const env=aprobar=>hacer(async()=>{const el=cb.filter(x=>x.checked);
+  const r=await api('/api/elegidos',{nombre:c.nombre,aprobar,redes:[...f.querySelectorAll('[name=red]:checked')].map(x=>x.value),elegidos:el.map(x=>({material:c.materiales[x.dataset.m].material,cuando:fe(x).value}))});
+  dlg.close();mes=r.mes;await pintar();toast(r.n+(aprobar?' publicaciones programadas':' borradores creados'))});
+ $('#ebo').onclick=env(false);$('#eap').onclick=env(true)}
+const TIPOS='.jpg,.jpeg,.png,.mp4,.mov,.txt',util=a=>/\.(jpe?g|png|mp4|mov|txt)$/i.test(a.name)&&!/^[._~]/.test(a.name);
+async function copiar(L,avance){let ya=0;const mal=[];for(let i=0;i<L.length;i++){avance.textContent=`Copiando ${i+1} de ${L.length}…`;const j=await(await fetch('/api/subir?ruta='+encodeURIComponent(L[i][1]),{method:'POST',headers:{'X-Programador':'1'},body:L[i][0]})).json();if(j.error)mal.push(j.error);else if(j.existia)ya++}
+ avance.textContent='';return `${L.length-ya-mal.length} archivos agregados.`+(ya?` ${ya} ya existían y no se reemplazaron.`:'')+(mal.length?' '+mal[0]:'')}
+$('#bNueva').onclick=()=>{abrir(`<h2>Nueva campaña</h2><label for="nn">Nombre</label><input id="nn" maxlength="60" placeholder="Por ejemplo: Prevención del dengue"><label for="nf">Imágenes, videos y textos (opcional)</label><input id="nf" type="file" multiple accept="${TIPOS}"><p class="nota">Cada imagen será un post y cada video un reel. Los carruseles se agregan después.</p>
+ <label for="nd">Datos oficiales para redactar los textos (opcional)</label><textarea id="nd" rows="4"></textarea><label for="nh">Hashtags de la campaña (opcional)</label><input id="nh"><p class="nota" id="na" role="status"></p><div class="pie"><span class="sep"></span>${cerrar}<button type="button" class="p" id="nc">Crear campaña</button></div>`);$('#nn').focus();
+ $('#nc').onclick=hacer(async()=>{const L=[...$('#nf').files].filter(util),{nombre}=await api('/api/campana',{nombre:$('#nn').value,datos:$('#nd').value,hashtags:$('#nh').value});let m='Campaña creada.';try{if(L.length)m+=' '+await copiar(L.map(a=>[a,nombre+'/'+a.name]),$('#na'))}finally{await leer();await pintar();verCamp(C.find(c=>c.nombre===nombre))}toast(m)})};
+function agregar(c){abrir(`<h2>Agregar archivos a ${h(c.nombre)}</h2><label for="af">Imágenes, videos y textos</label><input id="af" type="file" multiple accept="${TIPOS}"><label class="in" style="margin-top:12px"><input type="checkbox" id="ac">Juntar las imágenes en un solo carrusel</label><div id="acn" hidden><label for="an">Nombre del carrusel</label><input id="an" maxlength="60"><p class="nota">De 2 a 10 imágenes. Se ordenan por el nombre del archivo.</p></div><p class="nota" id="aa" role="status"></p><div class="pie"><span class="sep"></span><button type="button" id="x">Volver</button><button type="button" class="p" id="ag">Agregar</button></div>`);
+ $('#x').onclick=()=>verCamp(c);$('#ac').onchange=()=>$('#acn').hidden=!$('#ac').checked;
+ $('#ag').onclick=hacer(async()=>{const L=[...$('#af').files].filter(util);if(!L.length)throw Error('Elige al menos un archivo JPG, PNG, MP4, MOV o TXT');let base=c.nombre+'/';
+  if($('#ac').checked){const n=$('#an').value.trim(),im=L.filter(a=>/\.(jpe?g|png)$/i.test(a.name)).length;if(!n)throw Error('Escribe el nombre del carrusel');if(L.some(a=>/\.(mp4|mov)$/i.test(a.name)))throw Error('Un carrusel solo puede llevar imágenes');if(im<2||im>10)throw Error('Un carrusel lleva de 2 a 10 imágenes');if(c.materiales.some(m=>m.nombre.toLowerCase()===n.toLowerCase()))throw Error('Ya hay un material con ese nombre');base+=n+'/'}
+  const m=await copiar(L.map(a=>[a,base+a.name]),$('#aa'));await leer();await pintar();verCamp(C.find(z=>z.nombre===c.nombre));toast(m)})}
+$('#bSubir').onclick=()=>{abrir(`<h2>Subir carpeta</h2><label for="que">¿Qué contiene la carpeta?</label><select id="que"><option value="campana">Una campaña</option><option value="varias">Varias campañas, una por subcarpeta</option>${C.length?'<option value="una">Una sola publicación (carrusel o reel)</option>':''}</select>
+ <div id="dd" hidden><label for="dest">Agregar a la campaña</label><select id="dest">${C.map(c=>`<option>${h(c.nombre)}</option>`).join('')}</select></div>
+ <label for="arch">Carpeta</label><input id="arch" type="file" webkitdirectory multiple><p class="nota" id="prog">Se copian imágenes JPG o PNG, videos MP4 o MOV y textos TXT. Los originales no se tocan.</p>
+ <div class="pie"><span class="sep"></span>${cerrar}<button type="button" class="p" id="sub">Subir</button></div>`);
+ $('#que').onchange=()=>$('#dd').hidden=$('#que').value!=='una';
+ $('#sub').onclick=hacer(async()=>{const q=$('#que').value,todos=[...$('#arch').files];if(!todos.length)throw Error('Elige una carpeta');
+  const lim=q==='una'?2:q==='varias'?4:3,fs=[],om=[];
+  for(const a of todos){const p=a.webkitRelativePath.split('/');if(p.some(x=>/^[._~]/.test(x)))continue;
+   if(/\.(jpe?g|png|mp4|mov|txt)$/i.test(a.name)&&p.length<=lim&&(q!=='varias'||p.length>2))fs.push([a,(q==='varias'?p.slice(1):q==='una'?[$('#dest').value,...p]:p).join('/')]);else om.push(a.name)}
+  if(!fs.length)throw Error('No encontré archivos que se puedan usar. Revisa qué contiene la carpeta');
+  let ya=0,mal=[];for(let i=0;i<fs.length;i++){$('#prog').textContent=`Copiando ${i+1} de ${fs.length}…`;
+   const x=await fetch('/api/subir?ruta='+encodeURIComponent(fs[i][1]),{method:'POST',headers:{'X-Programador':'1'},body:fs[i][0]}),j=await x.json();if(j.error)mal.push(j.error);else if(j.existia)ya++}
+  await leer();await pintar();const nom=fs[0][1].split('/')[0],c=C.find(c=>c.nombre===nom);
+  toast(`${fs.length-ya-mal.length} archivos copiados.`+(ya?` ${ya} ya existían y no se reemplazaron.`:'')+(om.length?` ${om.length} omitidos por tipo o ubicación.`:'')+(mal.length?' '+mal[0]:''));
+  if(c)verCamp(c);else dlg.close()})};
+const se1=a=>{const d=new Date(a,0,4);d.setDate(4-d.getDay());return d};
+function editarCamp(c){const an=new Date().getFullYear(),r=c.regla||{inicio:'',fin:'',redes:['fb','ig'],repetir:true,imagen:{dias:[0,1,2,3,4,5,6],horas:['09:00']},reel:{dias:[1,3,5],horas:['18:00']}};
+ const bloque=(t,n,q)=>`<fieldset><legend>${n} (${q} en la carpeta)</legend><div>${DIAS.map((d,i)=>`<label class="in"><input type="checkbox" name="${t}d" value="${i}" ${r[t].dias.includes(i)?'checked':''}>${d}</label>`).join('')}</div><label for="${t}h">Horas, separadas por coma</label><input id="${t}h" value="${h(r[t].horas.join(', '))}" placeholder="09:00, 17:30"></fieldset>`;
+ abrir(`<h2>${h(c.nombre)}</h2>${c.avisos.length?`<details class="aviso"><summary>${c.avisos.length} aviso(s) sobre los archivos</summary>${c.avisos.map(a=>`<div>${h(a)}</div>`).join('')}</details>`:''}
+ <fieldset><legend>Periodo</legend><div class="fila"><div><label for="sa">Año epidemiológico</label><input id="sa" type="number" value="${r.inicio?r.inicio.slice(0,4):an}"></div><div><label for="s1">Desde SE</label><input id="s1" type="number" min="1" max="53"></div><div><label for="s2">Hasta SE</label><input id="s2" type="number" min="1" max="53"></div></div>
+ <p class="nota">Al escribir las semanas se llenan las fechas. Si la final es menor que la inicial, termina el año siguiente.</p><div class="fila"><div><label for="ini">Primer día</label><input id="ini" type="date" value="${h(r.inicio)}"></div><div><label for="fin">Último día</label><input id="fin" type="date" value="${h(r.fin)}"></div></div></fieldset>
+ ${bloque('imagen','Post de imagen',c.imagenes)}${bloque('reel','Reels',c.reels)}
+ <div style="margin-top:12px"><label class="in"><input type="checkbox" name="red" value="fb" ${r.redes.includes('fb')?'checked':''}>Facebook</label><label class="in"><input type="checkbox" name="red" value="ig" ${r.redes.includes('ig')?'checked':''}>Instagram</label></div>
+ <label for="ord">Orden de los materiales</label><select id="ord"><option value="">En orden, según el nombre del archivo</option><option value="1" ${r.azar?'selected':''}>Al azar, sin repetir hasta que salgan todos</option></select>
+ <label class="in" style="margin-top:10px"><input type="checkbox" id="rep" ${r.repetir?'checked':''}>Repetir los materiales cuando se terminen</label>
+ <div class="pie"><button type="button" id="volver">Elegir carpetas y fechas</button><span class="sep"></span>${cerrar}<button type="button" class="p" id="gen">Crear borradores</button></div><p class="nota">Reemplaza los borradores automáticos de esta campaña. No cambia lo aprobado, lo publicado ni lo que programaste o editaste a mano.</p>`);
+ const calc=()=>{const a=+$('#sa').value,x=+$('#s1').value,y=+$('#s2').value;if(!a||!x||!y)return;const p=se1(a);p.setDate(p.getDate()+(x-1)*7);const q=se1(y<x?a+1:a);q.setDate(q.getDate()+(y-1)*7+6);$('#ini').value=iso(p);$('#fin').value=iso(q)};
+ ['#sa','#s1','#s2'].forEach(k=>$(k).oninput=calc);
+ const marc=n=>[...f.querySelectorAll(`[name=${n}]:checked`)].map(x=>x.value);
+ const horas=k=>$(k).value.split(',').map(x=>x.trim()).filter(Boolean).map(x=>{if(!/^([01]?\d|2[0-3]):[0-5]\d$/.test(x))throw Error('Hora no válida: '+x+'. Escríbela como 09:00');return x.padStart(5,'0')});
+ $('#volver').onclick=()=>verCamp(c);
+ $('#gen').onclick=hacer(async()=>{if(!$('#ini').value||!$('#fin').value)throw Error('Elige las semanas o las fechas');
+  const regla={inicio:$('#ini').value,fin:$('#fin').value,redes:marc('red'),repetir:$('#rep').checked,azar:!!$('#ord').value};for(const t of ['imagen','reel'])regla[t]={dias:marc(t+'d').map(Number),horas:horas('#'+t+'h')};
+  const x=await api('/api/generar',{nombre:c.nombre,regla});dlg.close();const hoy=iso(new Date());mes=(regla.inicio>hoy?regla.inicio:hoy).slice(0,7);await leer();await pintar();
+  const q=Object.entries(x.faltan).map(([t,n])=>n+(t==='reel'?' reels':' posts')).join(' y ');toast(x.creadas+' borradores creados.'+(q?' Quedaron sin material: '+q+'.':''))})}
+function editarPub(p){const fijo=['publicada','publicando'].includes(p.estado),dis=fijo?'disabled':'';
+ abrir(`<h2>${h(p.campana)}</h2><p><span class="e-${p.estado}">${EST[p.estado]}</span>${p.detalle?': '+h(p.detalle):''}</p>${p.avisos.map(a=>`<div class="aviso">${h(a)}</div>`).join('')}
+ <div class="vista">${p.archivos.map(a=>p.tipo==='reel'?`<video controls preload="metadata" src="${h(media(a))}"></video>`:p.redes.map(r=>`<figure><img alt="${h(a)}" src="${h(media(a))}&red=${r}&v=${Date.now()}"><figcaption>${r==='ig'?'Instagram':'Facebook'}</figcaption></figure>`).join('')).join('')}</div>${p.tipo==='imagen'&&!fijo&&p.archivos.length?'<button type="button" id="rec" style="margin-top:8px">Recortar fotos</button>':''}
+ <label for="tx">Texto</label><textarea id="tx" rows="6" ${dis}>${h(p.texto)}</textarea>${fijo||!p.archivos.length?'':`<div class="ia"><button type="button" class="p" id="ge"></button> <span class="nota" id="ges" role="status"></span>
+ <div class="op">${[['Más breve','Hazlo más breve.'],['Más formal','Hazlo más formal.'],['Más cercano','Hazlo más cercano y cálido.'],['Más claro','Usa palabras más sencillas.']].map(([n,i])=>`<button type="button" data-in="${i}">${n}</button>`).join('')}</div>
+ <div class="linea"><input id="ins" aria-label="Pide un cambio" placeholder="Pide un cambio, por ejemplo: menciona a las embarazadas"><button type="button" id="cam">Cambiar</button></div>
+ <div class="op"><button type="button" id="des" hidden>Deshacer</button><button type="button" id="gej">Guardar como ejemplo de tono</button><button type="button" id="cop">Copiar instrucción para otra IA</button></div></div>`}
+ <label for="cu">Fecha y hora</label><input id="cu" type="datetime-local" value="${h(p.cuando)}" ${dis}>
+ <div style="margin-top:8px">${[['fb','Facebook'],['ig','Instagram']].map(([k,n])=>`<label class="in"><input type="checkbox" name="red" value="${k}" ${p.redes.includes(k)?'checked':''} ${dis}>${n}${p.resultados[k]?.estado==='ok'?' (ya salió)':''}</label>`).join('')}</div>
+ <div class="pie">${fijo?'<span class="sep"></span>':'<button type="button" class="mal" data-a="cancelar">Quitar</button><span class="sep"></span>'}${cerrar}${p.estado==='revisar'?'<button type="button" data-a="marcar_publicada">Sí salió</button>':''}${fijo?'':'<button type="button" data-a="ahora">Publicar ahora</button><button type="button" data-a="guardar">Guardar borrador</button><button type="button" class="p" data-a="aprobar">Aprobar</button>'}</div>`);
+ let gen=!!p.ia;const ant=[];
+ if($('#ge')){const tx=$('#tx'),mir=()=>{$('#ge').textContent=tx.value.trim()?'Reescribir con el tono institucional':'Generar texto';f.querySelectorAll('[data-in]').forEach(b=>b.disabled=!tx.value.trim());$('#des').hidden=!ant.length};tx.oninput=mir;mir();
+  const ped=i=>async()=>{const bs=[...f.querySelectorAll('.ia button,.pie [data-a]')];bs.forEach(b=>b.disabled=true);tx.readOnly=true;$('#ges').textContent='Escribiendo… puede tardar unos minutos.';let nota='';
+   try{const t=await pedirTexto(p,tx.value,i);if(!tx.isConnected)return;ant.push(tx.value);tx.value=t;gen=true;const q=(await api('/api/dudas',{texto:t,campana:p.campana})).dudas;nota='Revísalo antes de aprobar. '+q.join('. ')}catch(e){toast(e.message)}finally{if(tx.isConnected){tx.readOnly=false;bs.forEach(b=>b.disabled=false);$('#ges').textContent=nota;mir()}}};
+  $('#ge').onclick=()=>ped('')();f.querySelectorAll('[data-in]').forEach(b=>b.onclick=ped(b.dataset.in));$('#cam').onclick=()=>$('#ins').value.trim()?ped($('#ins').value.trim())():toast('Escribe el cambio que quieres');
+  $('#ins').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#cam').click()}};
+  $('#des').onclick=()=>{tx.value=ant.pop();mir()};
+  $('#gej').onclick=hacer(async()=>{const r=await api('/api/ejemplo',{texto:tx.value,campana:p.campana});toast('Ejemplo guardado. Ya tienes '+r.n)});
+  $('#cop').onclick=hacer(async()=>{const r=await api('/api/instruccion',{campana:p.campana,material:p.material,texto:tx.value,instruccion:$('#ins').value});await navigator.clipboard.writeText(r.texto);toast('Copiado. Pégalo en otra IA junto con la imagen y trae aquí el resultado')})}
+ if($('#rec'))$('#rec').onclick=hacer(async()=>{const s={texto:$('#tx').value,cuando:$('#cu').value,redes:[...f.querySelectorAll('[name=red]:checked')].map(x=>x.value)};await recortar(p.material,()=>editarPub({...p,...(E.pubs.find(x=>x.id===p.id)||{}),...s}))});
+ f.querySelectorAll('[data-a]').forEach(b=>b.onclick=hacer(async()=>{const a=b.dataset.a;
+  if(a==='cancelar'&&!confirm('¿Quitar esta publicación del calendario? Los archivos no se borran.'))return;
+  if(a==='ahora'&&!E.config.prueba&&!confirm('Se publicará de verdad en menos de un minuto. ¿Continuar?'))return;
+  await api('/api/publicacion',{id:p.id,accion:a,ia:gen,texto:$('#tx').value,cuando:$('#cu').value,redes:[...f.querySelectorAll('[name=red]:checked')].map(x=>x.value)});dlg.close();await pintar();toast('Listo')}))}
+dlg.addEventListener('close',()=>document.body.append($('#toast')));
+$('#bConectar').onclick=()=>{abrir(`<h2>Conectar Meta</h2><p>Los pasos para obtener estos datos están en LEEME.txt. Todo queda en esta computadora y el secreto no se guarda.</p>
+ <label for="ai">Identificador de la app</label><input id="ai" autocomplete="off"><label for="as">Clave secreta de la app</label><input id="as" type="password" autocomplete="off"><label for="to">Token de acceso de usuario</label><input id="to" type="password" autocomplete="off">
+ <div id="pags"></div><div class="pie"><span class="sep"></span>${cerrar}<button type="button" class="p" id="con">Buscar mis páginas</button></div>`);
+ $('#con').onclick=hacer(async()=>{const r=await api('/api/conectar',{app_id:$('#ai').value,secreto:$('#as').value,token:$('#to').value});
+  $('#pags').innerHTML='<label>Elige la página</label>'+r.paginas.map(p=>`<button type="button" data-p="${h(p.id)}" style="display:block;width:100%;text-align:left;margin-top:6px">${h(p.nombre)} ${p.ig?'con @'+h(p.ig):'(sin Instagram vinculado)'}</button>`).join('');
+  $('#pags').querySelectorAll('button').forEach(b=>b.onclick=hacer(async()=>{await api('/api/pagina',{id:b.dataset.p});dlg.close();await pintar();toast('Cuenta conectada')}))})};
+hacer(async()=>{await leer();await pintar()})();setInterval(()=>{if(!dlg.open)pintar().catch(e=>toast(e.message))},20000);
+</script></body></html>

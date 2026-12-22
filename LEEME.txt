@@ -1,0 +1,88 @@
+﻿PROGRAMADOR DE CAMPAÑAS (Facebook e Instagram)
+
+1. ABRIR EL PROGRAMA
+   Descomprime el ZIP en una carpeta tuya (no lo ejecutes dentro del ZIP).
+   Instala Python 3.9 o más nuevo desde python.org y marca "Add python.exe to PATH".
+   Windows: doble clic en iniciar.bat.   Mac: en la Terminal, sh iniciar.sh
+   Se abre en tu navegador. Deja abierta la ventana negra: si la cierras, no se publica.
+   Empieza en MODO DE PRUEBA: nada se envía a las redes hasta que lo actives.
+
+2. CARPETAS
+   "Nueva campaña" la crea desde el programa, y "Agregar archivos" le suma posts, reels o carruseles.
+   También puedes usar "Subir una carpeta" o copiar tus archivos dentro de "campanas":
+
+   campanas/
+     Dengue/
+       01-afiche.jpg        un post
+       01-afiche.txt        su texto (mismo nombre que la imagen)
+       02-reel.mp4          un reel
+       02-reel.txt          su texto
+       03-carrusel/         una carpeta con varias imágenes = carrusel (máximo 10)
+         1.jpg  2.jpg  texto.txt
+       texto.txt            texto común para lo que no tenga el suyo
+
+   Imágenes: JPG o PNG de hasta 10 MB. Reels: MP4 vertical 9:16, de 3 a 90 segundos.
+   La campaña EJEMPLO es solo para practicar y nunca se publica de verdad. Bórrala cuando quieras.
+
+3. PROGRAMAR
+   A mano: abre la campaña, marca las carpetas o archivos y pon fecha y hora a cada uno.
+   Automático: "Periodicidad automática", eliges semanas epidemiológicas, días y horas.
+   Al azar: elige "Al azar" en la periodicidad, o "Repartir fechas al azar" al programar a mano.
+   En el calendario, "Seleccionar" te deja marcar varias y aleatorizarlas, aprobarlas o quitarlas.
+   Al aleatorizar se intercambian las fechas: posts con posts y reels con reels.
+   Las semanas van de domingo a sábado. La SE 1 es la que contiene el 4 de enero.
+   Compáralas una vez con el calendario oficial de tu institución.
+   Nada en BORRADOR se publica. Solo sale lo APROBADO.
+   En fechas.csv puedes cambiar los días conmemorativos (formato MM-DD;Nombre).
+
+4. RECORTAR
+   Abre una publicación y pulsa "Recortar fotos". Cada red guarda su propio recorte.
+   Se aplica a todas las publicaciones que usen esa foto. Tu archivo original no cambia.
+   Los reels no se recortan aquí.
+
+5. CONECTAR META (una sola vez)
+   Necesitas: una página de Facebook que administres y una cuenta de Instagram
+   profesional (empresa o creador) vinculada a esa página.
+   Los nombres de los menús de Meta cambian de vez en cuando.
+   a) Entra a developers.facebook.com, crea una cuenta de desarrollador y una app de negocios.
+   b) En la configuración básica de la app copia el identificador y la clave secreta.
+   c) Abre el Explorador de la API Graph, elige tu app y "Token de usuario".
+   d) Agrega estos permisos: pages_show_list, pages_read_engagement, pages_manage_posts,
+      instagram_basic, instagram_content_publish.
+      Si la página pertenece a un portafolio comercial, agrega también
+      business_management, ads_management y ads_read.
+   e) Genera el token y autoriza tu página y tu Instagram.
+   f) En el programa: "Conectar Meta", pega los tres datos y elige la página.
+   g) Pon la app en modo activo (Live). En modo desarrollo, lo publicado podría verlo
+      solo la gente con un rol en la app.
+   Haz una primera publicación real y revísala desde una cuenta ajena a la app.
+   La clave de acceso queda en datos/config.json. No compartas la carpeta "datos".
+
+6. TEXTOS CON TU TONO INSTITUCIONAL
+   La IA corre en tu computadora con Ollama: es gratis, sin límite de textos ni cuentas.
+   a) Instala Ollama desde https://ollama.com/download y ábrelo.
+   b) En el programa: "Tono institucional", y pulsa "Descargar este modelo" (unos 3.3 GB, una sola vez).
+      Se recomiendan 8 GB de memoria o más. Sin tarjeta gráfica funciona, pero cada texto puede tardar minutos.
+   c) En la misma pantalla escribe cómo debe sonar, el cierre fijo, los hashtags y las palabras a evitar.
+      Pega de 3 a 5 textos que ya hayas publicado y que te gusten: la IA imita su estilo.
+   d) En cada campaña llena "Datos oficiales para redactar los textos".
+   e) Usa "Generar texto" en una publicación, o "Escribir textos que faltan" para todo el mes.
+   Si tu equipo no alcanza: "Copiar instrucción para otra IA" y pega el resultado en el programa.
+   REVISA SIEMPRE lo generado: la IA puede equivocarse o leer mal una imagen.
+   Los textos generados no entran en "Aprobar borradores del mes": se aprueban desde cada publicación.
+
+7. ACTUALIZACIONES AUTOMÁTICAS
+   Abre siempre el programa con iniciar.bat: así puede reiniciarse solo al actualizar.
+   Una sola vez: abajo a la izquierda, "Versión", escribe el repositorio (usuario/nombre) y guarda.
+   Al abrir el programa se instala la versión nueva, si hay. Si ya está abierto, aparece un aviso
+   con el botón "Actualizar ahora".
+   Se comprueba la versión nueva con una copia de tus datos. Si falla, sigue la que tenías.
+   Nunca se tocan "campanas" ni tus datos. La versión anterior queda en datos/respaldos.
+   Protege tu cuenta de GitHub con verificación en dos pasos: quien la controle puede cambiar el programa.
+
+8. IMPORTANTE
+   La computadora debe estar encendida, sin suspender y con internet a la hora de publicar.
+   Si pasan más de 6 horas, la publicación NO sale tarde: aparece como "No salió" y tú decides.
+   "Pausar todo" detiene las publicaciones, por ejemplo ante una emergencia.
+   "Revisar" significa que se cortó la conexión justo al publicar. Mira la red antes de reintentar.
+   Meta limita cuántas publicaciones acepta por su API cada 24 horas. Para reels en Facebook son 30.

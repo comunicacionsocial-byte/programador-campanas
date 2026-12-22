@@ -1,0 +1,1208 @@
+# -*- coding: utf-8 -*-
+"""Programador de campanas: publica posts y reels desde carpetas en Facebook e Instagram.
+Corre en tu computadora y habla directamente con la API oficial de Meta."""
+import base64, hashlib, json, mimetypes, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time, uuid, webbrowser, io
+import urllib.error, urllib.parse, urllib.request
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = None
+
+PROGRAMA = 4          # numero de version del programa: sube en cada actualizacion
+BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
+AQUI = Path(__file__).resolve().parent
+CARPETA = BASE / "campanas"
+DATOS = BASE / "datos"
+PUERTO = int(os.environ.get("PROGRAMADOR_PUERTO", "8765"))
+VERSION = os.environ.get("META_VERSION", "v25.0")
+GRAPH = os.environ.get("META_GRAPH", "https://graph.facebook.com")
+RUPLOAD = os.environ.get("META_RUPLOAD", "https://rupload.facebook.com")
+ESPERA = float(os.environ.get("META_ESPERA", "10"))   # segundos entre consultas de estado
+CICLO = float(os.environ.get("PROGRAMADOR_CICLO", "20"))
+TOLERANCIA_H = 6      # si pasan mas horas (equipo apagado, pausa), NO se publica tarde
+MAX_INTENTOS = 3
+IMG = {".jpg", ".jpeg", ".png"}
+VID = {".mp4", ".mov"}
+FMT = "%Y-%m-%dT%H:%M"
+candado = threading.RLock()
+
+# ---------------------------------------------------------------- semanas epidemiologicas
+def inicio_se1(anio):
+    """Domingo de la semana que contiene el 4 de enero (la primera con 4+ dias de enero)."""
+    d = date(anio, 1, 4)
+    return d - timedelta(days=(d.weekday() + 1) % 7)
+
+def semana_epi(d):
+    for anio in (d.year + 1, d.year, d.year - 1):
+        ini = inicio_se1(anio)
+        if d >= ini:
+            return anio, (d - ini).days // 7 + 1
+
+# ---------------------------------------------------------------- datos
+def bd():
+    c = sqlite3.connect(DATOS / "programador.db", timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+def ejecutar(sql, *args):
+    with candado:
+        c = bd()
+        try:
+            with c:
+                return c.execute(sql, args).rowcount
+        finally:
+            c.close()
+
+def filas(sql, *args):
+    with candado:
+        c = bd()
+        try:
+            return [dict(r) for r in c.execute(sql, args)]
+        finally:
+            c.close()
+
+def preparar():
+    CARPETA.mkdir(parents=True, exist_ok=True)
+    DATOS.mkdir(parents=True, exist_ok=True)
+    ejecutar("CREATE TABLE IF NOT EXISTS campanas(nombre TEXT PRIMARY KEY, regla TEXT)")
+    ejecutar("""CREATE TABLE IF NOT EXISTS publicaciones(
+        id INTEGER PRIMARY KEY, campana TEXT, material TEXT, tipo TEXT, cuando TEXT, texto TEXT,
+        redes TEXT, estado TEXT, intentos INTEGER DEFAULT 0, proximo TEXT, detalle TEXT DEFAULT '',
+        resultados TEXT DEFAULT '{}', manual INTEGER DEFAULT 0)""")
+    ejecutar("CREATE TABLE IF NOT EXISTS recortes(archivo TEXT, red TEXT, caja TEXT, PRIMARY KEY(archivo,red))")
+    if "ia" not in {c["name"] for c in filas("PRAGMA table_info(publicaciones)")}:   # datos de una version anterior
+        ejecutar("ALTER TABLE publicaciones ADD COLUMN ia INTEGER DEFAULT 0")
+    # Si el programa se cerro a media publicacion, no se arriesga un duplicado.
+    for p in filas("SELECT * FROM publicaciones WHERE estado='publicando'"):
+        res = json.loads(p["resultados"])
+        if any(r.get("estado") == "enviando" for r in res.values()):
+            ejecutar("UPDATE publicaciones SET estado='revisar', detalle=? WHERE id=?",
+                     "El programa se cerró justo al publicar. Mira en la red si salió.", p["id"])
+        else:
+            ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE id=?", p["id"])
+
+def config():
+    try:
+        c = json.loads((DATOS / "config.json").read_text("utf-8"))
+    except FileNotFoundError:
+        c = {}
+    return {"prueba": True, "pausado": False, **c}
+
+def guardar_config(**cambios):
+    with candado:
+        c = {**config(), **cambios}
+        tmp = DATOS / "config.tmp"
+        tmp.write_text(json.dumps(c, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, DATOS / "config.json")
+        try:
+            os.chmod(DATOS / "config.json", 0o600)
+        except OSError:
+            pass
+
+# ---------------------------------------------------------------- carpetas
+def orden_natural(p):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t.lower()) for t in re.split(r"(\d+)", p.name) if t]
+
+def leer_texto(p):
+    b = p.read_bytes()
+    try:
+        return b.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        return b.decode("cp1252", "replace").strip()
+
+def dentro(rel):
+    p = (CARPETA / rel).resolve()
+    if CARPETA.resolve() not in p.parents:
+        raise ValueError("Ruta no permitida")
+    return p
+
+def visibles(d):
+    return sorted((x for x in d.iterdir() if not x.name.startswith((".", "~", "_"))), key=orden_natural)
+
+def archivos_de(rel):
+    p = dentro(rel)
+    if p.is_dir():
+        fs = [f for f in visibles(p) if f.suffix.lower() in IMG | VID]
+    else:
+        fs = [p] if p.is_file() else []
+    if not fs:
+        raise ValueError("No se encontró el archivo: " + rel)
+    return fs
+
+def rel(p):
+    return p.relative_to(CARPETA).as_posix()
+
+def recortes_de(archivo):
+    return {r["red"]: json.loads(r["caja"]) for r in filas("SELECT red,caja FROM recortes WHERE archivo=?", archivo)}
+
+def pixeles(ancho, alto, caja, red):
+    """Convierte el recorte (fracciones de la foto) a pixeles, sin salirse de 4:5 a 1.91:1 en Instagram."""
+    x, y, w, h = caja
+    a, b = min(round(x * ancho), ancho - 1), min(round(y * alto), alto - 1)
+    pw, ph = max(1, min(round(w * ancho), ancho - a)), max(1, min(round(h * alto), alto - b))
+    if red == "ig" and 0.79 < pw / ph < 0.8:
+        ph = int(pw / 0.8)
+    if red == "ig" and 1.91 < pw / ph < 1.93:
+        pw = int(ph * 1.91)
+    return a, b, a + pw, b + ph
+
+def preparar_foto(f, red):
+    """Bytes que se envian a cada red: recortados si hay recorte, y siempre JPEG para Instagram."""
+    caja = recortes_de(rel(f)).get(red)
+    if not caja and (red == "fb" or f.suffix.lower() != ".png"):
+        return f.read_bytes(), f.name
+    if not Image:
+        raise ValueError("Falta Pillow para preparar la foto. Instálalo con: pip install pillow")
+    with Image.open(f) as original:
+        im = ImageOps.exif_transpose(original)
+        perfil = im.info.get("icc_profile") if im.mode == "RGB" else None
+        if caja:
+            im = im.crop(pixeles(im.width, im.height, caja, red))
+        if im.mode != "RGB":
+            im = im.convert("RGBA")
+            fondo = Image.new("RGB", im.size, "white")
+            fondo.paste(im, mask=im.getchannel("A"))
+            im = fondo
+        s = io.BytesIO()
+        im.save(s, "JPEG", quality=95, icc_profile=perfil)
+    return s.getvalue(), "foto.jpg"
+
+def guardar_recortes(d):
+    for archivo, redes in d["cajas"].items():
+        dentro(archivo)
+        for red in ("fb", "ig"):
+            c = redes.get(red)
+            if c is None:
+                ejecutar("DELETE FROM recortes WHERE archivo=? AND red=?", archivo, red)
+                continue
+            x, y, w, h = c = [min(1.0, max(0.0, float(v))) for v in c]
+            if w < 0.02 or h < 0.02 or x + w > 1.001 or y + h > 1.001:
+                raise ValueError("Recorte no válido")
+            ejecutar("INSERT OR REPLACE INTO recortes VALUES(?,?,?)", archivo, red, json.dumps(c))
+    return {}
+
+def avisos(fs, tipo, texto):
+    a = []
+    if not texto:
+        a.append("Sin texto")
+    if len(texto) > 2200:
+        a.append("El texto pasa de 2,200 caracteres (máximo de Instagram)")
+    if len(re.findall(r"#\w", texto)) > 30:
+        a.append("Más de 30 hashtags (máximo de Instagram)")
+    if tipo == "imagen":
+        if len(fs) > 10:
+            a.append("Más de 10 imágenes en el carrusel")
+        for f in fs:
+            if f.stat().st_size > 10_000_000:
+                a.append(f.name + " pesa más de 10 MB")
+            if Image:
+                try:
+                    with Image.open(f) as im:
+                        w, h = im.size
+                        if im.getexif().get(274, 1) >= 5:          # foto de celular guardada de lado
+                            w, h = h, w
+                    x1, y1, x2, y2 = pixeles(w, h, recortes_de(rel(f)).get("ig", [0, 0, 1, 1]), "ig")
+                    w, h = x2 - x1, y2 - y1
+                    if not 0.8 <= w / h <= 1.91:
+                        a.append(f.name + ": recórtala para Instagram (acepta de 4:5 a 1.91:1)")
+                    elif w < 500:
+                        a.append(f.name + f": en Instagram quedará de solo {w} px de ancho y puede verse borrosa")
+                except Exception:
+                    a.append(f.name + " no se puede abrir como imagen")
+    return a
+
+def materiales(campana):
+    d = dentro(campana)
+    comun = leer_texto(d / "texto.txt") if (d / "texto.txt").is_file() else ""
+    salida = []
+    for x in visibles(d):
+        problema = None
+        if x.is_dir():
+            fs = [f for f in visibles(x) if f.suffix.lower() in IMG | VID]
+            if not fs:
+                continue
+            vids = [f for f in fs if f.suffix.lower() in VID]
+            tipo = "reel" if vids else "imagen"
+            if vids and len(fs) > 1:
+                problema = "La carpeta mezcla video con otros archivos: deja un solo video, o solo imágenes"
+            txts = [t for t in visibles(x) if t.suffix.lower() == ".txt"]
+            texto = leer_texto(txts[0]) if txts else comun
+        elif x.suffix.lower() in IMG | VID:
+            fs, tipo = [x], "reel" if x.suffix.lower() in VID else "imagen"
+            t = x.with_suffix(".txt")
+            texto = leer_texto(t) if t.is_file() else comun
+        else:
+            continue
+        salida.append({"material": rel(x), "nombre": x.name, "tipo": tipo, "texto": texto, "n": len(fs),
+                       "archivos": [rel(f) for f in fs], "problema": problema,
+                       "avisos": avisos(fs, tipo, texto)})
+    return salida
+
+def lista_campanas():
+    reglas = {r["nombre"]: json.loads(r["regla"]) for r in filas("SELECT * FROM campanas")}
+    salida = []
+    for d in visibles(CARPETA):
+        if d.is_dir():
+            ms = materiales(d.name)
+            salida.append({"nombre": d.name, "regla": reglas.get(d.name), "materiales": ms,
+                           "imagenes": sum(m["tipo"] == "imagen" and not m["problema"] for m in ms),
+                           "reels": sum(m["tipo"] == "reel" and not m["problema"] for m in ms),
+                           "avisos": [m["nombre"] + ": " + a for m in ms
+                                      for a in ([m["problema"]] if m["problema"] else []) + m["avisos"]]})
+    return salida
+
+# ---------------------------------------------------------------- plan
+def generar(nombre, regla):
+    """Reparte los materiales. Solo reemplaza borradores: lo aprobado o publicado no se toca."""
+    ini, fin = date.fromisoformat(regla["inicio"]), date.fromisoformat(regla["fin"])
+    if fin < ini:
+        raise ValueError("La fecha final es anterior a la inicial")
+    if (fin - ini).days > 400:
+        raise ValueError("El periodo es demasiado largo (máximo 400 días)")
+    redes = [r for r in ("fb", "ig") if r in regla.get("redes", [])]
+    if not redes:
+        raise ValueError("Elige al menos una red")
+    for t in ("imagen", "reel"):
+        for h in regla[t]["horas"]:
+            datetime.strptime(h, "%H:%M")
+    todos = [m for m in materiales(nombre) if not m["problema"]]
+    ahora, creadas, faltan = datetime.now(), 0, {}
+    with candado:
+        ejecutar("INSERT OR REPLACE INTO campanas VALUES(?,?)", nombre, json.dumps(regla))
+        textos = {m["material"]: texto_para(m) for m in todos}     # antes de borrar los borradores
+        ejecutar("DELETE FROM publicaciones WHERE campana=? AND estado='borrador' AND manual=0", nombre)
+        previas = filas("SELECT material,tipo,cuando,estado FROM publicaciones WHERE campana=?", nombre)
+        ocupados = {(p["tipo"], p["cuando"]) for p in previas}
+        for tipo in ("imagen", "reel"):
+            r = regla[tipo]
+            if not r["dias"] or not r["horas"]:
+                continue
+            ms = [m for m in todos if m["tipo"] == tipo]
+            ultimo, usos, anterior = {}, {}, None
+            for p in previas:
+                if p["estado"] not in ("cancelada", "simulada"):
+                    ultimo[p["material"]] = max(ultimo.get(p["material"], ""), p["cuando"])
+            d = ini
+            while d <= fin:
+                if (d.weekday() + 1) % 7 in r["dias"]:          # 0 = domingo
+                    for h in sorted(set(r["horas"])):
+                        cuando = f"{d.isoformat()}T{h}"
+                        if datetime.strptime(cuando, FMT) <= ahora or (tipo, cuando) in ocupados:
+                            continue
+                        libres = ms if regla.get("repetir") else [m for m in ms if m["material"] not in ultimo]
+                        if not libres:
+                            faltan[tipo] = faltan.get(tipo, 0) + 1
+                            continue
+                        # el que nunca se ha usado; si no hay, el que lleva mas tiempo sin salir
+                        if regla.get("azar"):
+                            # al azar por rondas: todos salen una vez antes de repetir, y nunca dos veces seguidas
+                            menos = min(usos.get(m["material"], 0) for m in libres)
+                            ronda = [m for m in libres if usos.get(m["material"], 0) == menos]
+                            m = random.choice([m for m in ronda if m["material"] != anterior] or ronda)
+                        else:
+                            m = min(libres, key=lambda m: ultimo.get(m["material"], ""))
+                        anterior = m["material"]
+                        usos[anterior] = usos.get(anterior, 0) + 1
+                        ultimo[m["material"]] = cuando
+                        ejecutar("INSERT INTO publicaciones(campana,material,tipo,cuando,texto,redes,estado,ia)"
+                                 " VALUES(?,?,?,?,?,?,'borrador',?)",
+                                 nombre, m["material"], tipo, cuando, textos[m["material"]][0], ",".join(redes),
+                                 textos[m["material"]][1])
+                        creadas += 1
+                d += timedelta(days=1)
+    return {"creadas": creadas, "faltan": faltan}
+
+def crear_campana(d):
+    nombre = " ".join(d["nombre"].split())
+    if not nombre or len(nombre) > 60:
+        raise ValueError("Escribe un nombre de hasta 60 caracteres")
+    if (re.search(r'[\\/:*?"<>|\x00-\x1f]', nombre) or nombre[0] in "._~" or nombre[-1] == "."
+            or re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", nombre, re.I)):
+        raise ValueError('El nombre no puede llevar \\ / : * ? " < > | ni empezar o terminar con punto')
+    if nombre.lower() in (x.name.lower() for x in CARPETA.iterdir()):
+        raise ValueError("Ya existe una campaña con ese nombre")
+    (CARPETA / nombre).mkdir()
+    guardar_datos_campana({"nombre": nombre, "datos": d.get("datos", ""), "hashtags": d.get("hashtags", "")})
+    return {"nombre": nombre}
+
+def mezclar(g):
+    """Orden al azar que evita poner el mismo material dos veces seguidas, siempre que se pueda."""
+    grupos = {}
+    for p in random.sample(g, len(g)):
+        grupos.setdefault(p["material"], []).append(p)
+    salida, anterior = [], None
+    while grupos:
+        faltan = sum(map(len, grupos.values()))
+        otros = [m for m in grupos if m != anterior] or list(grupos)
+        urgente = [m for m in otros if 2 * len(grupos[m]) > faltan]      # si no sale ya, quedaria repetido
+        anterior = random.choice(urgente or [m for m in otros for _ in grupos[m]])
+        salida.append(grupos[anterior].pop())
+        if not grupos[anterior]:
+            del grupos[anterior]
+    return salida
+
+def accion_grupo(d):
+    """Aleatoriza, aprueba o quita varias publicaciones elegidas en el calendario."""
+    ids, que, ahora = [int(i) for i in d["ids"]], d["accion"], datetime.now().strftime(FMT)
+    with candado:
+        ps = [p for i in dict.fromkeys(ids) for p in filas("SELECT * FROM publicaciones WHERE id=?", i)]
+        if que == "aleatorizar":
+            ps = [p for p in ps if p["estado"] in ("borrador", "aprobada") and p["cuando"] > ahora
+                  and p["resultados"] == "{}"]
+            n = 0
+            for tipo in ("imagen", "reel"):              # cada tipo conserva sus propios dias y horas
+                g = sorted((p for p in ps if p["tipo"] == tipo), key=lambda p: (p["cuando"], p["id"]))
+                if len(g) < 2:
+                    continue
+                fechas, mejor = [p["cuando"] for p in g], mezclar(g)
+                for p, cuando in zip(mejor, fechas):
+                    n += ejecutar("UPDATE publicaciones SET cuando=?, manual=1 WHERE id=? AND estado=?",
+                                  cuando, p["id"], p["estado"])
+            if not n:
+                raise ValueError("Elige al menos dos posts o dos reels futuros que no se hayan publicado")
+        elif que == "aprobar":
+            n = sum(ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE id=? AND estado='borrador' AND ia=0"
+                             " AND cuando>?", p["id"], ahora) for p in ps)
+        elif que == "quitar":
+            n = sum(ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=? AND estado NOT IN "
+                             "('publicada','publicando','cancelada')", p["id"]) for p in ps)
+        else:
+            raise ValueError("Acción desconocida")
+    return {"n": n, "omitidas": len(set(ids)) - n}
+
+def programar_elegidos(d):
+    """Crea una publicacion por cada carpeta o archivo elegido, con su propia fecha y hora."""
+    redes = [r for r in ("fb", "ig") if r in d["redes"]]
+    if not redes:
+        raise ValueError("Elige al menos una red")
+    if not d["elegidos"]:
+        raise ValueError("Marca al menos una carpeta o archivo")
+    ms = {m["material"]: m for m in materiales(d["nombre"])}
+    nuevas = []
+    for e in d["elegidos"]:
+        m = ms.get(e["material"])
+        if not m or m["problema"]:
+            raise ValueError(e["material"] + ": " + (m["problema"] if m else "ya no existe"))
+        try:
+            t = datetime.strptime(e["cuando"][:16], FMT)
+        except ValueError:
+            raise ValueError("Falta la fecha u hora de " + m["nombre"])
+        if t <= datetime.now():
+            raise ValueError("La fecha de " + m["nombre"] + " ya pasó")
+        texto, ia = texto_para(m)
+        if d.get("aprobar") and ia:
+            raise ValueError(m["nombre"] + " tiene un texto generado sin revisar. Crea borradores y apruébalo desde el calendario")
+        nuevas.append((d["nombre"], m["material"], m["tipo"], t.strftime(FMT), texto, ",".join(redes),
+                       "aprobada" if d.get("aprobar") else "borrador", ia))
+    for n in nuevas:
+        ejecutar("INSERT INTO publicaciones(campana,material,tipo,cuando,texto,redes,estado,ia,manual)"
+                 " VALUES(?,?,?,?,?,?,?,?,1)", *n)
+    return {"n": len(nuevas), "mes": min(n[3] for n in nuevas)[:7]}
+
+def recibir_archivo(ruta, flujo, tam):
+    """Copia a la carpeta de campanas un archivo elegido en el navegador. Nunca reemplaza uno existente."""
+    partes = ruta.split("/")
+    if len(partes) < 2 or any(not x or x.startswith((".", "~", "_")) or re.search(r'[\\:*?"<>|]', x) for x in partes):
+        raise ValueError("Nombre no permitido: " + ruta)
+    f = dentro(ruta)
+    if f.suffix.lower() not in IMG | VID | {".txt"}:
+        raise ValueError("Tipo de archivo no permitido: " + ruta)
+    tmp = DATOS / ("subida-" + uuid.uuid4().hex)
+    try:
+        with open(tmp, "wb") as h:
+            while tam > 0:
+                t = flujo.read(min(1 << 20, tam))
+                if not t:
+                    raise ValueError("La copia se interrumpió")
+                h.write(t)
+                tam -= len(t)
+        if f.exists():
+            return {"existia": True}
+        f.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(tmp, f)
+        return {"existia": False}
+    finally:
+        tmp.unlink(missing_ok=True)
+
+# ---------------------------------------------------------------- redaccion con IA local (Ollama)
+OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+TONO = {"institucion": "Dirección Departamental de Redes Integradas de Servicios de Salud de Jalapa",
+        "tono": "Institucional, claro, respetuoso y cercano. Trata a las personas de usted. Frases cortas y palabras "
+                "que cualquiera entienda. Da primero la acción que la persona puede hacer. Sin alarmar ni culpar.",
+        "publico": "Familias y comunidades del departamento de Jalapa, Guatemala", "evitar": "", "cierre": "",
+        "hashtags": "", "largo": "Entre 40 y 80 palabras", "modelo": "gemma3:4b", "ejemplos": [], "campanas": {}}
+directo = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # Ollama esta en este equipo: sin proxy
+candado_ia = threading.Lock()
+descarga = {"activa": False, "detalle": ""}
+
+def tono():
+    try:
+        return {**TONO, **json.loads((DATOS / "tono.json").read_text("utf-8"))}
+    except FileNotFoundError:
+        return dict(TONO)
+
+def guardar_tono(cambios):
+    with candado:
+        t = tono()
+        for k, v in cambios.items():
+            if k not in TONO or not isinstance(v, type(TONO[k])):
+                raise ValueError("Dato no válido: " + k)
+            t[k] = v.strip() if isinstance(v, str) else v
+        t["ejemplos"] = [e.strip() for e in t["ejemplos"] if e.strip()][-30:]
+        tmp = DATOS / "tono.tmp"
+        tmp.write_text(json.dumps(t, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, DATOS / "tono.json")
+    return {}
+
+def guardar_datos_campana(d):
+    c = dict(tono()["campanas"])
+    c[d["nombre"]] = {"datos": d["datos"].strip(), "hashtags": d["hashtags"].strip()}
+    return guardar_tono({"campanas": c})
+
+def guardar_ejemplo(d):
+    texto = sin_cierre(d["texto"], d["campana"])
+    if len(texto) < 20:
+        raise ValueError("El texto es muy corto para servir de ejemplo")
+    ej = [e for e in tono()["ejemplos"] if e != texto]
+    guardar_tono({"ejemplos": ej + [texto]})
+    return {"n": min(len(ej) + 1, 30)}
+
+def etiquetas(campana):
+    t = tono()
+    todas = (t["campanas"].get(campana, {}).get("hashtags", "") + " " + t["hashtags"]).replace(",", " ").split()
+    return " ".join(dict.fromkeys("#" + x.lstrip("#") for x in todas if x.strip("#")))
+
+def sin_cierre(texto, campana):
+    """Quita el cierre fijo y los hashtags finales: el programa los vuelve a poner exactos."""
+    cierre = tono()["cierre"]
+    if cierre:
+        texto = texto.replace(cierre, "")
+    return re.sub(r"(\s*#[\wáéíóúñüÁÉÍÓÚÑÜ]+)+\s*$", "", texto.strip()).strip()
+
+def instrucciones(d, con_imagen):
+    t, camp = tono(), d["campana"]
+    datos = t["campanas"].get(camp, {}).get("datos", "")
+    actual = sin_cierre(d.get("texto", ""), camp)
+    s = [f"Escribes publicaciones de Facebook e Instagram para {t['institucion']}, una institución pública de salud. "
+         "Escribe en español de Guatemala.",
+         f"TONO: {t['tono']}", f"PÚBLICO: {t['publico']}", f"LARGO: {t['largo']}"]
+    if t["evitar"]:
+        s.append(f"NO USES estas palabras o expresiones: {t['evitar']}")
+    s.append("REGLAS:\n- No inventes cifras, dosis, medicamentos, teléfonos, horarios, fechas, lugares ni enlaces. "
+             "Usa solo los que aparezcan en los datos oficiales, en el texto actual o en la imagen.\n"
+             "- Si falta un dato, escribe de forma general y no dejes espacios para llenar.\n"
+             "- No diagnostiques ni recomiendes tratamientos. Orienta a acudir al servicio de salud cuando corresponda.\n"
+             "- No escribas hashtags ni despedida institucional: se agregan después.\n"
+             "- Responde únicamente con el texto de la publicación, sin títulos, comillas, asteriscos ni explicaciones.")
+    if t["ejemplos"]:
+        s.append("EJEMPLOS APROBADOS. Imita su estilo, no copies sus datos ni su tema:\n\n" +
+                 "\n\n---\n\n".join(e[:1200] for e in t["ejemplos"][-5:]))
+    u = [f"CAMPAÑA: {camp}", f"ARCHIVO: {Path(d['material']).stem}"]
+    if datos:
+        u.append("DATOS OFICIALES:\n" + datos)
+    if con_imagen:
+        u.append("Se adjunta el material que se va a publicar. Lee lo que dice y úsalo como contenido.")
+    if actual:
+        u.append("TEXTO ACTUAL:\n" + actual)
+        u.append("TAREA: reescribe el texto actual sin cambiar sus datos. " + (d.get("instruccion") or "Ajústalo al tono."))
+    else:
+        u.append("TAREA: escribe el texto de esta publicación. " + (d.get("instruccion") or ""))
+    return "\n\n".join(s), "\n\n".join(u)
+
+def ollama(ruta, datos=None, espera=900):
+    req = urllib.request.Request(OLLAMA + ruta, data=json.dumps(datos).encode() if datos else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        return directo.open(req, timeout=espera)
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read())["error"]
+        except Exception:
+            msg = str(e.code)
+        if e.code == 404:
+            raise ValueError("Falta descargar el modelo de redacción. Ábrelo en «Tono institucional»")
+        raise ValueError("La IA local respondió con un error: " + str(msg))
+    except TimeoutError:
+        raise ValueError("La IA local tardó demasiado. Prueba con un modelo más pequeño")
+    except OSError:
+        raise ValueError("No encuentro Ollama en esta computadora. Ábrelo o instálalo (mira «Tono institucional»)")
+
+def imagenes_ia(d):
+    if d.get("cuadro"):                                   # fotograma del reel, lo captura el navegador
+        return [d["cuadro"].split(",")[-1]]
+    salida = []
+    for f in archivos_de(d["material"])[:3]:
+        if f.suffix.lower() in IMG and Image:
+            with Image.open(f) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((1024, 1024))
+                s = io.BytesIO()
+                im.save(s, "JPEG", quality=88)
+            salida.append(base64.b64encode(s.getvalue()).decode())
+    return salida
+
+def limpiar(texto):
+    texto = re.sub(r"<think>.*?</think>", "", texto, flags=re.S).replace("**", "").strip()
+    texto = re.sub(r"^(aquí (tienes|está|va)|claro|por supuesto)[^\n]*:\s*\n+", "", texto, flags=re.I)
+    return texto.strip().strip('"“”«»').strip()
+
+def redactar(d):
+    """Devuelve una propuesta. No la guarda ni la aprueba."""
+    imgs = imagenes_ia(d)
+    sistema, usuario = instrucciones(d, bool(imgs))
+    cuerpo = {"model": tono()["modelo"], "stream": False, "think": False, "keep_alive": "15m",
+              "options": {"temperature": 0.6, "num_ctx": 8192, "num_predict": 900},
+              "messages": [{"role": "system", "content": sistema},
+                           {"role": "user", "content": usuario, **({"images": imgs} if imgs else {})}]}
+    with candado_ia:                                      # de uno en uno para no saturar el equipo
+        try:
+            r = ollama("/api/chat", cuerpo)
+        except ValueError as e:
+            if "think" not in str(e).lower():
+                raise
+            del cuerpo["think"]
+            r = ollama("/api/chat", cuerpo)
+        with r:
+            m = json.loads(r.read())
+    texto = sin_cierre(limpiar(m["message"]["content"]), d["campana"])
+    if not texto or m.get("done_reason") == "length":
+        raise ValueError("La IA no terminó el texto. Inténtalo de nuevo o usa otro modelo")
+    return {"texto": "\n\n".join(x for x in (texto, tono()["cierre"], etiquetas(d["campana"])) if x)}
+
+def dudas(texto, campana):
+    """Cifras, enlaces y palabras vetadas de un texto generado que nadie ha confirmado."""
+    t = tono()
+    base = " ".join([t["campanas"].get(campana, {}).get("datos", ""), t["cierre"], etiquetas(campana), campana])
+    patron = r"https?://\S+|www\.\S+|\d[\d.,:/-]*\d|\d"
+    conocidos = set(re.findall(patron, base))
+    a = []
+    nuevos = [x for x in dict.fromkeys(re.findall(patron, texto)) if x not in conocidos]
+    if nuevos:
+        a.append("Comprueba estos datos, no están en los datos oficiales de la campaña: " + ", ".join(nuevos))
+    vetadas = [x.strip() for x in re.split(r"[,;\n]", t["evitar"]) if x.strip()]
+    malas = [x for x in vetadas if re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", texto, re.I)]
+    if malas:
+        a.append("Contiene expresiones que pediste evitar: " + ", ".join(malas))
+    return a
+
+def texto_para(m):
+    """Texto de su .txt o, si no tiene, el ultimo que se uso con ese material."""
+    if m["texto"]:
+        return m["texto"], 0
+    r = filas("SELECT texto,ia FROM publicaciones WHERE material=? AND texto!='' ORDER BY ia,id DESC LIMIT 1", m["material"])
+    return (r[0]["texto"], r[0]["ia"]) if r else ("", 0)
+
+def guardar_generado(d):
+    return {"n": ejecutar("UPDATE publicaciones SET texto=?, ia=1 WHERE material=? AND estado='borrador' AND texto=''",
+                          d["texto"].strip(), d["material"])}
+
+def estado_ia():
+    try:
+        with ollama("/api/tags", espera=4) as r:
+            return {"ok": True, "modelos": [m["name"] for m in json.loads(r.read())["models"]], "descarga": descarga}
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "modelos": [], "descarga": descarga}
+
+def descargar_modelo(d):
+    nombre = d["modelo"].strip()
+    if not re.fullmatch(r"[\w.:/-]+", nombre):
+        raise ValueError("Nombre de modelo no válido")
+    if descarga["activa"]:
+        raise ValueError("Ya hay una descarga en curso")
+    descarga.update(activa=True, detalle="Iniciando descarga")
+    def bajar():
+        try:
+            with ollama("/api/pull", {"model": nombre}) as r:
+                for linea in r:
+                    e = json.loads(linea)
+                    if e.get("error"):
+                        raise ValueError(e["error"])
+                    if e.get("total"):
+                        descarga["detalle"] = f"Descargando {100 * e.get('completed', 0) // e['total']} %"
+                    elif e.get("status") == "success":
+                        guardar_tono({"modelo": nombre})
+                        descarga["detalle"] = "Modelo listo"
+                    else:
+                        descarga["detalle"] = "Preparando el modelo"
+        except Exception as e:
+            descarga["detalle"] = "No se pudo descargar: " + str(e)
+        finally:
+            descarga["activa"] = False
+    threading.Thread(target=bajar, daemon=True).start()
+    return {}
+
+# ---------------------------------------------------------------- API de Meta
+class ErrorMeta(Exception):
+    def __init__(self, msg, incierto=False):
+        super().__init__(msg)
+        self.incierto = incierto
+
+def pedir(req, espera=90):
+    try:
+        with urllib.request.urlopen(req, timeout=espera) as r:
+            cuerpo = json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read())["error"]
+            msg = err.get("error_user_msg") or err.get("message") or str(err)
+            if err.get("code") == 190:
+                msg = "La conexión con Meta venció o fue revocada. Vuelve a conectar la cuenta. " + msg
+        except Exception:
+            msg = f"Meta respondió con el error {e.code}"
+        raise ErrorMeta(msg, incierto=e.code >= 500)
+    except (OSError, ValueError) as e:
+        # No se incluye la URL: puede llevar el token.
+        raise ErrorMeta(f"Sin respuesta de Meta ({type(e).__name__}). Revisa tu internet.", incierto=True)
+    if isinstance(cuerpo, dict) and cuerpo.get("error"):
+        raise ErrorMeta(str(cuerpo["error"].get("message", cuerpo["error"])))
+    return cuerpo
+
+def graph(ruta, token, metodo="POST", **datos):
+    datos["access_token"] = token
+    url, q = f"{GRAPH}/{VERSION}/{ruta}", urllib.parse.urlencode(datos).encode()
+    if metodo == "GET":
+        return pedir(urllib.request.Request(url + "?" + q.decode()))
+    return pedir(urllib.request.Request(url, data=q, method="POST"))
+
+def subir_foto(cfg, contenido, nombre):
+    """Sube una foto SIN publicarla a la pagina y devuelve su id."""
+    lim = uuid.uuid4().hex
+    partes = b""
+    for k, v in (("published", "false"), ("temporary", "true"), ("access_token", cfg["token"])):
+        partes += f'--{lim}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    ext = ".png" if nombre.lower().endswith(".png") else ".jpg"
+    partes += (f'--{lim}\r\nContent-Disposition: form-data; name="source"; filename="foto{ext}"\r\n'
+               f'Content-Type: {mimetypes.types_map[ext]}\r\n\r\n').encode() + contenido + f"\r\n--{lim}--\r\n".encode()
+    r = pedir(urllib.request.Request(f"{GRAPH}/{VERSION}/{cfg['pagina_id']}/photos", data=partes,
+              headers={"Content-Type": "multipart/form-data; boundary=" + lim}), 300)
+    return r["id"]
+
+def subir_video(url, token, f):
+    tam = f.stat().st_size
+    with open(f, "rb") as h:
+        r = pedir(urllib.request.Request(url, data=h, method="POST", headers={
+            "Authorization": "OAuth " + token, "offset": "0", "file_size": str(tam),
+            "Content-Length": str(tam), "Content-Type": "application/octet-stream"}), 1800)
+    if r.get("success") is False:
+        raise ErrorMeta("Meta no aceptó el video")
+
+def publicar_fb(cfg, tipo, fs, texto, a_punto):
+    pag, tok = cfg["pagina_id"], cfg["token"]
+    if tipo == "reel":
+        vid = graph(f"{pag}/video_reels", tok, upload_phase="start")["video_id"]
+        subir_video(f"{RUPLOAD}/video-upload/{VERSION}/{vid}", tok, fs[0])
+        a_punto()
+        graph(f"{pag}/video_reels", tok, upload_phase="finish", video_id=vid,
+              video_state="PUBLISHED", description=texto)
+        return vid
+    ids = [subir_foto(cfg, *preparar_foto(f, "fb")) for f in fs]
+    datos = {f"attached_media[{i}]": json.dumps({"media_fbid": x}) for i, x in enumerate(ids)}
+    a_punto()
+    return graph(f"{pag}/feed", tok, message=texto, **datos)["id"]
+
+def esperar_ig(cont, tok):
+    limite = time.time() + 600
+    while True:
+        e = graph(cont, tok, "GET", fields="status_code,status")
+        if e.get("status_code") == "FINISHED":
+            return
+        if e.get("status_code") in ("ERROR", "EXPIRED"):
+            raise ErrorMeta("Instagram no pudo procesar el archivo: " + str(e.get("status", "")))
+        if time.time() > limite:
+            raise ErrorMeta("Instagram tardó demasiado en procesar el archivo")
+        time.sleep(ESPERA)
+
+def publicar_ig(cfg, tipo, fs, texto, a_punto):
+    ig, tok = cfg.get("ig_id"), cfg["token"]
+    if not ig:
+        raise ErrorMeta("La página conectada no tiene una cuenta de Instagram vinculada")
+    if tipo == "reel":
+        cont = graph(f"{ig}/media", tok, media_type="REELS", upload_type="resumable", caption=texto)["id"]
+        subir_video(f"{RUPLOAD}/ig-api-upload/{VERSION}/{cont}", tok, fs[0])
+    else:
+        # Instagram pide una URL publica: se usa la de la foto subida sin publicar a tu propia pagina.
+        urls = []
+        for f in fs:
+            foto = subir_foto(cfg, *preparar_foto(f, "ig"))
+            urls.append(graph(foto, tok, "GET", fields="images")["images"][0]["source"])
+        if len(urls) == 1:
+            cont = graph(f"{ig}/media", tok, image_url=urls[0], caption=texto)["id"]
+        else:
+            hijos = [graph(f"{ig}/media", tok, image_url=u, is_carousel_item="true")["id"] for u in urls]
+            for h in hijos:
+                esperar_ig(h, tok)
+            cont = graph(f"{ig}/media", tok, media_type="CAROUSEL", children=",".join(hijos), caption=texto)["id"]
+    esperar_ig(cont, tok)
+    a_punto()
+    return graph(f"{ig}/media_publish", tok, creation_id=cont)["id"]
+
+# ---------------------------------------------------------------- publicador automatico
+candado_publicar = threading.Lock()
+NOMBRES = {"fb": "Facebook", "ig": "Instagram"}
+
+def procesar(p):
+    with candado_publicar:                       # no se actualiza el programa a media publicacion
+        _procesar(p)
+
+def _procesar(p):
+    pid = p["id"]
+    if not ejecutar("UPDATE publicaciones SET estado='publicando' WHERE id=? AND estado='aprobada'", pid):
+        return
+    p = filas("SELECT * FROM publicaciones WHERE id=?", pid)[0]     # la version mas reciente
+    cfg = config()
+    if cfg["prueba"]:
+        ejecutar("UPDATE publicaciones SET estado='simulada', detalle=? WHERE id=?",
+                 "Modo de prueba: no se envió nada", pid)
+        return
+    res = json.loads(p["resultados"])
+    def anotar():
+        ejecutar("UPDATE publicaciones SET resultados=? WHERE id=?", json.dumps(res), pid)
+    intentos, errores, incierto = p["intentos"] + 1, [], False
+    for red in p["redes"].split(","):
+        if res.get(red, {}).get("estado") == "ok":
+            continue                                               # ya salio: no se repite
+        res[red] = {"estado": "subiendo"}
+        def a_punto(red=red):
+            res[red] = {"estado": "enviando"}
+            anotar()
+        try:
+            if p["campana"].upper().startswith("EJEMPLO"):
+                raise ErrorMeta("Las campañas de EJEMPLO nunca se publican de verdad")
+            if not cfg.get("token"):
+                raise ErrorMeta("Falta conectar la cuenta de Meta")
+            fs = archivos_de(p["material"])
+            f = publicar_fb if red == "fb" else publicar_ig
+            res[red] = {"estado": "ok", "id": f(cfg, p["tipo"], fs, p["texto"], a_punto)}
+        except Exception as e:
+            dudoso = res[red]["estado"] == "enviando" and not (isinstance(e, ErrorMeta) and not e.incierto)
+            res[red] = {"estado": "incierto" if dudoso else "error"}
+            incierto |= dudoso
+            errores.append(f"{NOMBRES[red]}: {e}")
+        anotar()
+    if not errores:
+        estado, prox = "publicada", None
+    elif incierto:
+        estado, prox = "revisar", None
+        errores.append("No es seguro si salió. Míralo en la red antes de reintentar.")
+    elif intentos < MAX_INTENTOS:
+        estado, prox = "aprobada", (datetime.now() + timedelta(minutes=5 * intentos)).strftime(FMT)
+        errores.append("Se reintentará solo.")
+    else:
+        estado, prox = "error", None
+    ejecutar("UPDATE publicaciones SET estado=?, intentos=?, proximo=?, detalle=? WHERE id=?",
+             estado, intentos, prox, " ".join(errores), pid)
+
+def revisar_pendientes():
+    ahora = datetime.now()
+    ejecutar("UPDATE publicaciones SET estado='vencida', detalle=? WHERE estado='aprobada' AND cuando<?",
+             "No se publicó a tiempo (equipo apagado, sin internet o en pausa).",
+             (ahora - timedelta(hours=TOLERANCIA_H)).strftime(FMT))
+    t = ahora.strftime(FMT)
+    for p in filas("SELECT * FROM publicaciones WHERE estado='aprobada' AND cuando<=?"
+                   " AND (proximo IS NULL OR proximo<=?) ORDER BY cuando", t, t):
+        if config()["pausado"]:
+            return
+        procesar(p)
+
+def publicador():
+    if os.name == "nt":                                            # evita que Windows se suspenda solo
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
+    while True:
+        try:
+            revisar_pendientes()
+        except Exception as e:
+            print("Error del publicador:", type(e).__name__, e)
+        time.sleep(CICLO)
+
+# ---------------------------------------------------------------- actualizaciones
+CRUDO = os.environ.get("ACTUALIZAR_URL", "https://raw.githubusercontent.com")
+ACTUALIZABLES = {"programador.py", "interfaz.html", "logo-blanco.png", "LEEME.txt"}   # nunca campanas ni datos
+REINICIAR = 42                                    # iniciar.bat vuelve a abrir el programa con este codigo
+novedad = {"version": None, "novedades": "", "error": ""}
+
+def bajar(repo, nombre):
+    req = urllib.request.Request(f"{CRUDO}/{repo}/main/{nombre}", headers={"Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        b = r.read(20_000_001)
+    if len(b) > 20_000_000:
+        raise ValueError("Archivo demasiado grande")
+    return b
+
+def buscar_actualizacion():
+    """Consulta el repositorio. Devuelve el manifiesto solo si hay una version mas nueva."""
+    repo = config().get("repo")
+    if not repo:
+        return None
+    try:
+        m = json.loads(bajar(repo, "version.json"))
+        v, archivos = int(m["version"]), m["archivos"]
+        if not {"programador.py", "interfaz.html"} <= set(archivos) <= ACTUALIZABLES:
+            raise ValueError("La lista de archivos no es válida")
+    except urllib.error.HTTPError as e:
+        novedad.update(version=None, error="No encuentro version.json en ese repositorio. Revisa el nombre y que sea público"
+                       if e.code == 404 else f"GitHub respondió con el error {e.code}")
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        novedad.update(version=None, error=str(e) if type(e) is ValueError else "No se pudo consultar. Revisa tu internet")
+        return None
+    novedad.update(version=v if v > PROGRAMA else None, novedades=str(m.get("novedades", ""))[:600], error="")
+    return m if v > PROGRAMA else None
+
+def instalar_actualizacion(m):
+    """Descarga, comprueba y reemplaza. Si algo falla, queda la version que ya funcionaba."""
+    repo, tmp = config()["repo"], Path(tempfile.mkdtemp(prefix="nueva-", dir=DATOS))
+    try:
+        for n, huella in m["archivos"].items():
+            b = bajar(repo, n)
+            if hashlib.sha256(b).hexdigest() != huella:
+                raise ValueError("La descarga llegó incompleta o aún se está publicando. Prueba en unos minutos")
+            (tmp / n).write_bytes(b)
+        # La version nueva debe poder abrirse con una COPIA de tus datos antes de reemplazar nada.
+        prueba = tmp / "prueba"
+        (prueba / "datos").mkdir(parents=True)
+        with candado:
+            for n in ("programador.db", "config.json", "tono.json"):
+                if (DATOS / n).is_file():
+                    shutil.copy2(DATOS / n, prueba / "datos" / n)
+        r = subprocess.run([sys.executable, str(tmp / "programador.py"), "--comprobar"], capture_output=True, timeout=90,
+                           env={**os.environ, "PROGRAMADOR_DIR": str(prueba)})
+        if r.returncode or r.stdout.split()[-2:] != [b"VERSION", str(m["version"]).encode()]:
+            raise ValueError("La versión nueva no pasó la comprobación, así que no se instaló")
+        respaldo = DATOS / "respaldos" / f"version-{PROGRAMA}"
+        respaldo.mkdir(parents=True, exist_ok=True)
+        for n in ACTUALIZABLES:
+            if (AQUI / n).is_file():
+                shutil.copy2(AQUI / n, respaldo / n)
+        if (DATOS / "programador.db").is_file():
+            with candado:
+                shutil.copy2(DATOS / "programador.db", respaldo / "programador.db")
+        try:
+            for n in m["archivos"]:
+                os.replace(tmp / n, AQUI / n)
+        except OSError:
+            for n in m["archivos"]:
+                if (respaldo / n).is_file():
+                    shutil.copy2(respaldo / n, AQUI / n)
+            raise ValueError("No se pudieron reemplazar los archivos. Sigue la versión anterior")
+    except subprocess.TimeoutExpired:
+        raise ValueError("La versión nueva no respondió, así que no se instaló")
+    except OSError:
+        raise ValueError("No se pudo descargar la versión nueva. Revisa tu internet")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+def actualizar_ahora(d):
+    if descarga["activa"]:
+        raise ValueError("Espera a que termine la descarga del modelo de IA")
+    m = buscar_actualizacion()
+    if not m:
+        raise ValueError(novedad["error"] or "Ya tienes la versión más reciente")
+    if not candado_publicar.acquire(timeout=5):
+        raise ValueError("Se está publicando en este momento. Prueba en unos minutos")
+    try:
+        instalar_actualizacion(m)
+    except BaseException:
+        candado_publicar.release()
+        raise
+    # El candado queda tomado: nada se publica entre el reemplazo y el reinicio.
+    solo = bool(os.environ.get("PROGRAMADOR_LANZADOR"))
+    threading.Timer(1.0, lambda: os._exit(REINICIAR)).start()
+    return {"version": m["version"], "solo": solo}
+
+def guardar_repo(d):
+    r = re.sub(r"^https?://(www\.)?github\.com/", "", d["repo"].strip()).strip("/")
+    r = r[:-4] if r.endswith(".git") else r
+    if r and not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", r):
+        raise ValueError("Escribe el repositorio como usuario/nombre")
+    guardar_config(repo=r, auto=bool(d["auto"]))
+    novedad.update(version=None, novedades="", error="")
+    buscar_actualizacion()
+    return estado_version()
+
+def estado_version():
+    c = config()
+    return {"actual": PROGRAMA, "repo": c.get("repo", ""), "auto": c.get("auto", True), **novedad}
+
+def vigilar_versiones():
+    while True:
+        time.sleep(6 * 3600)
+        try:
+            buscar_actualizacion()
+        except Exception as e:
+            print("No se pudo buscar actualizaciones:", type(e).__name__)
+
+# ---------------------------------------------------------------- acciones de la interfaz
+paginas_temporales = []
+
+def ver_mes(mes):
+    a, m = map(int, mes.split("-"))
+    d1 = date(a, m, 1)
+    ini = d1 - timedelta(days=(d1.weekday() + 1) % 7)
+    sig = date(a + m // 12, m % 12 + 1, 1)
+    fin = sig + timedelta(days=(7 - (sig.weekday() + 1) % 7) % 7)    # exclusivo
+    fechas = {}
+    if (BASE / "fechas.csv").is_file():
+        for l in leer_texto(BASE / "fechas.csv").splitlines():
+            c = re.split(r"[;,]", l, maxsplit=1)
+            if len(c) == 2 and re.fullmatch(r"\d\d-\d\d", c[0].strip()):
+                fechas.setdefault(c[0].strip(), []).append(c[1].strip())
+    dias, d = [], ini
+    while d < fin:
+        dias.append({"fecha": d.isoformat(), "se": semana_epi(d), "delmes": d.month == m,
+                     "fechas": fechas.get(d.strftime("%m-%d"), [])})
+        d += timedelta(days=1)
+    pubs = filas("SELECT * FROM publicaciones WHERE cuando>=? AND cuando<? AND estado!='cancelada' ORDER BY cuando,id",
+                 ini.isoformat(), fin.isoformat())
+    for p in pubs:
+        p["redes"] = p["redes"].split(",")
+        p["resultados"] = json.loads(p["resultados"])
+        try:
+            fs = archivos_de(p["material"])
+            p["archivos"], p["avisos"] = [rel(f) for f in fs], avisos(fs, p["tipo"], p["texto"])
+        except (ValueError, OSError) as e:
+            p["archivos"], p["avisos"] = [], [str(e)]
+        if p["ia"] and p["estado"] == "borrador":
+            p["avisos"] = ["Texto generado con IA: revísalo antes de aprobar"] + dudas(p["texto"], p["campana"]) + p["avisos"]
+    c = config()
+    atencion = filas("SELECT id,campana,cuando,estado,detalle FROM publicaciones WHERE estado IN "
+                     "('error','revisar','vencida') ORDER BY cuando DESC LIMIT 50")
+    return {"hoy": date.today().isoformat(), "dias": dias, "pubs": pubs, "atencion": atencion,
+            "borradores": filas("SELECT COUNT(*) n FROM publicaciones WHERE estado='borrador'")[0]["n"],
+            "config": {"prueba": c["prueba"], "pausado": c["pausado"], "conectado": bool(c.get("token")),
+                       "pagina": c.get("pagina"), "ig": c.get("ig")}, "version": estado_version(), "carpeta": str(CARPETA)}
+
+def accion_publicacion(d):
+    p = filas("SELECT * FROM publicaciones WHERE id=?", int(d["id"]))
+    if not p:
+        raise ValueError("Esa publicación ya no existe")
+    p, que = p[0], d["accion"]
+    if p["estado"] == "publicando":
+        raise ValueError("Se está publicando en este momento")
+    if que == "marcar_publicada":
+        n = ejecutar("UPDATE publicaciones SET estado='publicada', detalle='Confirmada a mano' "
+                     "WHERE id=? AND estado='revisar'", p["id"])
+    elif p["estado"] == "publicada":
+        raise ValueError("Ya está publicada: los cambios se hacen en la red social")
+    elif que == "cancelar":
+        n = ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=? AND estado=?", p["id"], p["estado"])
+    elif que in ("guardar", "aprobar", "ahora"):
+        cuando = datetime.now().strftime(FMT) if que == "ahora" else d["cuando"][:16]
+        datetime.strptime(cuando, FMT)
+        redes = [r for r in ("fb", "ig") if r in d["redes"]]
+        if not redes:
+            raise ValueError("Elige al menos una red")
+        if que == "aprobar" and datetime.strptime(cuando, FMT) < datetime.now() - timedelta(minutes=2):
+            raise ValueError("Esa hora ya pasó. Elige una futura o usa «Publicar ahora»")
+        estado = "borrador" if que == "guardar" else "aprobada"
+        ia = int(que == "guardar" and bool(p["ia"] or d.get("ia")))       # aprobar cuenta como revision
+        n = ejecutar("UPDATE publicaciones SET texto=?, cuando=?, redes=?, estado=?, intentos=0, proximo=NULL, manual=1,"
+                     " detalle='', ia=? WHERE id=? AND estado=?",
+                     d["texto"].strip(), cuando, ",".join(redes), estado, ia, p["id"], p["estado"])
+        if n and estado == "aprobada":       # el mismo texto en otras fechas ya quedo revisado
+            ejecutar("UPDATE publicaciones SET ia=0 WHERE material=? AND texto=?", p["material"], d["texto"].strip())
+    else:
+        raise ValueError("Acción desconocida")
+    if not n:
+        raise ValueError("La publicación cambió mientras la editabas. Ábrela de nuevo")
+    return {}
+
+def conectar(d):
+    """Cambia el token corto por uno de larga duracion y lista las paginas. El secreto no se guarda."""
+    global paginas_temporales
+    r = graph("oauth/access_token", d["token"].strip(), "GET", grant_type="fb_exchange_token",
+              client_id=d["app_id"].strip(), client_secret=d["secreto"].strip(), fb_exchange_token=d["token"].strip())
+    r = graph("me/accounts", r["access_token"], "GET", limit=100,
+              fields="id,name,access_token,instagram_business_account{id,username}")
+    paginas_temporales = r.get("data", [])
+    if not paginas_temporales:
+        raise ValueError("Meta no devolvió ninguna página. Revisa los permisos y que hayas elegido la página al autorizar")
+    return {"paginas": [{"id": x["id"], "nombre": x["name"],
+                         "ig": x.get("instagram_business_account", {}).get("username")} for x in paginas_temporales]}
+
+def elegir_pagina(d):
+    global paginas_temporales
+    x = next(x for x in paginas_temporales if x["id"] == d["id"])
+    ig = x.get("instagram_business_account", {})
+    guardar_config(pagina_id=x["id"], pagina=x["name"], token=x["access_token"],
+                   ig_id=ig.get("id"), ig=ig.get("username"))
+    paginas_temporales = []
+    return {}
+
+def aprobar_todo(d):
+    ahora = datetime.now().strftime(FMT)
+    return {"n": ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE estado='borrador' AND ia=0 AND cuando>? "
+                          "AND substr(cuando,1,7)=?", ahora, d["mes"])}
+
+def ajustes(d):
+    if d.get("prueba") is False and not config().get("token"):
+        raise ValueError("Primero conecta la cuenta de Meta")
+    guardar_config(**{k: bool(d[k]) for k in ("prueba", "pausado") if k in d})
+    return {}
+
+RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publicacion": accion_publicacion,
+         "/api/elegidos": programar_elegidos, "/api/campana": crear_campana, "/api/repo": guardar_repo,
+         "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
+         "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
+         "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo,
+         "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
+         "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
+         "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}
+
+class Web(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def permitido(self):
+        # Solo esta computadora: bloquea otras paginas web que intenten hablarle al programa.
+        ok = self.headers.get("Host") in (f"127.0.0.1:{PUERTO}", f"localhost:{PUERTO}")
+        if not ok:
+            self.send_error(403)
+        return ok
+
+    def json(self, o, cod=200):
+        b = json.dumps(o, ensure_ascii=False).encode()
+        self.send_response(cod)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if not self.permitido():
+            return
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        try:
+            if u.path == "/":
+                b = (AQUI / "interfaz.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            elif u.path == "/api/mes":
+                self.json(ver_mes(q["mes"]))
+            elif u.path == "/api/campanas":
+                self.json(lista_campanas())
+            elif u.path == "/api/tono":
+                self.json(tono())
+            elif u.path == "/api/ia":
+                self.json(estado_ia())
+            elif u.path == "/logo-blanco.png":
+                b = (AQUI / u.path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            elif u.path == "/api/recortes":
+                self.json({rel(f): recortes_de(rel(f)) for f in archivos_de(q["material"])})
+            elif u.path == "/media" and q.get("red") in ("fb", "ig"):
+                b, nombre = preparar_foto(dentro(q["p"]), q["red"])
+                self.send_response(200)
+                self.send_header("Content-Type", mimetypes.guess_type(nombre)[0] or "image/jpeg")
+                self.send_header("Content-Length", str(len(b)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b)
+            elif u.path == "/media":
+                self.media(dentro(q["p"]))
+            else:
+                self.send_error(404)
+        except (BrokenPipeError, ConnectionError):
+            pass
+        except Exception as e:
+            self.json({"error": str(e)}, 400)
+
+    def media(self, f):
+        if f.suffix.lower() not in IMG | VID or not f.is_file():
+            return self.send_error(404)
+        tam = f.stat().st_size
+        a, b, cod = 0, tam - 1, 200
+        m = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        if m and int(m[1]) < tam:
+            a, b, cod = int(m[1]), min(int(m[2] or tam - 1), tam - 1), 206
+        self.send_response(cod)
+        self.send_header("Content-Type", mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(b - a + 1))
+        if cod == 206:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{tam}")
+        self.end_headers()
+        with open(f, "rb") as h:
+            h.seek(a)
+            falta = b - a + 1
+            while falta > 0:
+                t = h.read(min(262144, falta))
+                if not t:
+                    break
+                self.wfile.write(t)
+                falta -= len(t)
+
+    def do_POST(self):
+        if not self.permitido():
+            return
+        u = urllib.parse.urlparse(self.path)
+        if self.headers.get("X-Programador") != "1" or (u.path not in RUTAS and u.path != "/api/subir"):
+            return self.send_error(403)
+        try:
+            if u.path == "/api/subir":
+                self.close_connection = True
+                return self.json(recibir_archivo(dict(urllib.parse.parse_qsl(u.query))["ruta"], self.rfile,
+                                                 int(self.headers["Content-Length"])))
+            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            self.json(RUTAS[self.path](d))
+        except (ValueError, ErrorMeta) as e:
+            self.json({"error": str(e)}, 400)
+        except Exception as e:
+            self.json({"error": f"Error inesperado: {type(e).__name__} {e}"}, 500)
+
+class Servidor(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"      # en Windows permitiria abrir el programa dos veces
+    daemon_threads = True
+
+def main():
+    if "--comprobar" in sys.argv:                 # lo usa el actualizador antes de reemplazar archivos
+        preparar()
+        config(), tono(), ver_mes(date.today().isoformat()[:7])
+        if b"</html>" not in (AQUI / "interfaz.html").read_bytes():
+            sys.exit(1)
+        print("VERSION", PROGRAMA)
+        return
+    url = f"http://127.0.0.1:{PUERTO}"
+    try:
+        s = Servidor(("127.0.0.1", PUERTO), Web)
+    except OSError:
+        print("El programa ya estaba abierto (o el puerto esta ocupado). Abriendo", url)
+        webbrowser.open(url)
+        return
+    preparar()
+    try:
+        nueva = buscar_actualizacion()
+        if nueva and config().get("auto", True) and os.environ.get("PROGRAMADOR_LANZADOR"):
+            print("Instalando la version", nueva["version"], "...")
+            instalar_actualizacion(nueva)
+            s.server_close()
+            sys.exit(REINICIAR + 1)               # 43: reabrir y mostrar el navegador
+    except Exception as e:                        # sin actualizacion tambien se trabaja
+        novedad["error"] = str(e)
+        print("No se instalo la actualizacion:", e)
+    threading.Thread(target=publicador, daemon=True).start()
+    threading.Thread(target=vigilar_versiones, daemon=True).start()
+    print("Programador de campanas funcionando en", url)
+    print("Deja esta ventana abierta: si la cierras, no se publica nada.")
+    if "--sin-navegador" not in sys.argv and os.environ.get("PROGRAMADOR_LANZADOR") != "reinicio":
+        webbrowser.open(url)
+    try:
+        s.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+if __name__ == "__main__":
+    main()
