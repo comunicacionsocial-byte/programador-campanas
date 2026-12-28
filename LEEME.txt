@@ -27,12 +27,14 @@
 3. CÓMO ESTÁ ORGANIZADO
    CAMPAÑAS: cada campaña tiene sus publicaciones, y cada una es una imagen, un carrusel o un reel.
    PUBLICACIÓN: tiene su propia ficha con nombre, texto, recorte por red y fechas.
-      "Guardar" la guarda como está. "Guardar y aprobar" la deja lista para exportar a Metricool.
-   CALENDARIO: todas las fechas por semana epidemiológica. Toca una para abrir su ficha.
+      "Guardar" la deja en su campaña, sin programar. La fecha es opcional en la ficha.
+   CALENDARIO: arriba están las publicaciones guardadas sin programar. Arrastra una a un día, o pulsa el +
+      del día. También puedes arrastrar las ya programadas a otro día. Toca una para abrir su ficha.
+      Lo "Programado" es lo que se exporta a Metricool; los borradores no.
    AJUSTES: tono e inteligencia artificial, carpeta de Drive y actualizaciones.
 
    Para trabajar varias a la vez: "Seleccionar varias" en la campaña (poner fechas, unir en carrusel, eliminar)
-   o en el calendario (mezclar fechas al azar, aprobar, quitar).
+   o en el calendario (mezclar fechas al azar, programar borradores, quitar).
    En "Más opciones" de la campaña están los datos oficiales y la programación por semanas epidemiológicas.
    Las semanas van de domingo a sábado. La SE 1 es la que contiene el 4 de enero. Compáralas una vez con
    el calendario oficial de tu institución.
@@ -85,7 +87,7 @@
    Protege tu cuenta de GitHub con verificación en dos pasos: quien la controle puede cambiar el programa.
 
 8. EXPORTAR A METRICOOL
-   "Exportar a Metricool" crea un ZIP en la carpeta "exportaciones" con lo APROBADO de las fechas que elijas.
+   "Exportar a Metricool" crea un ZIP en la carpeta "exportaciones" con lo PROGRAMADO de las fechas que elijas.
    Metricool no lo importa directamente: súbelo desde el chat de Claude, o usa ver_publicaciones.html para
    copiar cada texto y subir sus archivos a mano.
    Con Google Drive para computadoras puedes elegir una carpeta de Drive: ahí se guarda sin ZIP y Claude

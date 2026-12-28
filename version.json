@@ -1,10 +1,10 @@
 {
- "version": 10,
- "novedades": "Nueva organización: Campañas, Calendario y Ajustes. Cada publicación tiene su propia ficha para guardar texto, recorte y fechas.",
+ "version": 11,
+ "novedades": "Guarda tus publicaciones y prográmalas después: en el Calendario, arrástralas a un día o pulsa el +.",
  "archivos": {
-  "programador.py": "b6d37dfe4ddccd55f768a34e649bd38641f2585a25f646e4857c6369b7756a35",
-  "interfaz.html": "5414d565abec89ee19cae5730e76f8aafbeec364d533fd57e7cfca5116959757",
+  "programador.py": "0c5b1314ac4573faa56a8049acff44b1ebfa24b786a0c460349a8821d702f75b",
+  "interfaz.html": "8e867b32ce4a9727e13f9310643f05764ce31e2fd15143ae411e0768a4cb57b7",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "db4b8c65f640f889fe1517acfd8fd8475203b59325da3e8683fefce4afc1a83d"
+  "LEEME.txt": "0caf214251129160b9475de91197840b39af0cbcb323331e125ddc11a61d277a"
  }
 }

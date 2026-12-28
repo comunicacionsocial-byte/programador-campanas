@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 10          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 11          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -412,7 +412,7 @@ def programar_elegidos(d):
             raise ValueError("La fecha de " + m["nombre"] + " ya pasó")
         texto, ia = texto_para(m)
         if d.get("aprobar") and ia:
-            raise ValueError(m["nombre"] + " tiene un texto generado sin revisar. Crea borradores y apruébalo desde el calendario")
+            raise ValueError(m["nombre"] + " tiene un texto escrito por la IA sin revisar. Ábrela, revísalo y guárdala antes de programarla")
         nuevas.append((d["nombre"], m["material"], m["tipo"], t.strftime(FMT), texto, ",".join(redes),
                        "aprobada" if d.get("aprobar") else "borrador", ia))
     for n in nuevas:
@@ -858,7 +858,7 @@ def guardar_ficha(d):
                 horas.add(cuando)
                 cambios.append((p, cuando, bool(f.get("borrador"))))
             if d.get("aprobar") and not cambios:
-                raise ValueError("Agrega una fecha para poder aprobarla")
+                raise ValueError("Agrega una fecha para poder programarla")
             if d.get("aprobar") and m["problema"]:
                 raise ValueError(m["problema"])
             material = renombrar(m, d["nombre"])
@@ -1147,7 +1147,7 @@ def exportar(d):
                    "AND resultados='{}' AND upper(campana) NOT LIKE 'EJEMPLO%' ORDER BY cuando,id", *estados,
                    datetime.now().strftime(FMT), ini.isoformat(), (fin + timedelta(days=1)).isoformat())
         if not ps:
-            raise ValueError("No hay publicaciones aprobadas y futuras en esas fechas. Los borradores no se exportan")
+            raise ValueError("No hay publicaciones programadas en esas fechas. Los borradores no se exportan")
         nombre = f"metricool_{ini}_a_{fin}_{datetime.now():%H%M%S}"
         raiz, en_drive = carpeta_exportar(), bool(config().get("exportar_a"))
         if en_drive and not raiz.is_dir():
