@@ -12,12 +12,12 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 11          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 12          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
 DATOS = BASE / "datos"
-PUERTO = int(os.environ.get("PROGRAMADOR_PUERTO", "8765"))
+PUERTO = int(os.environ.get("PROGRAMADOR_PUERTO", "8917"))      # si lo usa otro programa, se busca uno libre
 VERSION = os.environ.get("META_VERSION", "v25.0")
 GRAPH = os.environ.get("META_GRAPH", "https://graph.facebook.com")
 RUPLOAD = os.environ.get("META_RUPLOAD", "https://rupload.facebook.com")
@@ -1595,6 +1595,42 @@ class Servidor(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"      # en Windows permitiria abrir el programa dos veces
     daemon_threads = True
 
+def quien_es(puerto):
+    """Carpeta del programador que responde en ese puerto, o None si es otro programa o nadie."""
+    try:
+        with directo.open(f"http://127.0.0.1:{puerto}/api/mes?mes=2026-01", timeout=4) as r:
+            d = json.loads(r.read())
+            return d["carpeta"] if "dias" in d and "pubs" in d else None
+    except Exception:
+        return None
+
+def abrir_servidor():
+    """Devuelve (servidor, puerto). Si este mismo programa ya esta abierto, el servidor es None."""
+    global PUERTO
+    try:
+        ultimo = int((DATOS / "puerto.txt").read_text())
+    except (OSError, ValueError):
+        ultimo = None
+    if os.environ.get("PROGRAMADOR_PUERTO"):
+        puertos = [PUERTO]
+    else:
+        puertos = list(dict.fromkeys(([ultimo] if ultimo else []) + list(range(8917, 8937))))
+        for p in [ultimo, 8765]:                 # 8765 es el puerto de las versiones anteriores
+            if p and quien_es(p) == str(CARPETA):
+                return None, p
+    for p in puertos:
+        try:
+            s = Servidor(("127.0.0.1", p), Web)
+        except OSError:
+            if quien_es(p) == str(CARPETA):
+                return None, p
+            continue
+        PUERTO = p
+        DATOS.mkdir(parents=True, exist_ok=True)
+        (DATOS / "puerto.txt").write_text(str(p))
+        return s, ultimo
+    raise SystemExit("No encontre un puerto libre para abrir el programa")
+
 def main():
     if "--comprobar" in sys.argv:                 # lo usa el actualizador antes de reemplazar archivos
         preparar()
@@ -1603,13 +1639,13 @@ def main():
             sys.exit(1)
         print("VERSION", PROGRAMA)
         return
-    url = f"http://127.0.0.1:{PUERTO}"
-    try:
-        s = Servidor(("127.0.0.1", PUERTO), Web)
-    except OSError:
-        print("El programa ya estaba abierto (o el puerto esta ocupado). Abriendo", url)
+    s, anterior = abrir_servidor()
+    if s is None:
+        url = f"http://127.0.0.1:{anterior}"
+        print("El programa ya estaba abierto. Abriendo", url)
         webbrowser.open(url)
         return
+    url = f"http://127.0.0.1:{PUERTO}"
     preparar()
     try:
         nueva = buscar_actualizacion()
@@ -1625,7 +1661,7 @@ def main():
     threading.Thread(target=vigilar_versiones, daemon=True).start()
     print("Programador de campanas funcionando en", url)
     print("Deja esta ventana abierta: si la cierras, no se publica nada.")
-    if "--sin-navegador" not in sys.argv and os.environ.get("PROGRAMADOR_LANZADOR") != "reinicio":
+    if "--sin-navegador" not in sys.argv and not (os.environ.get("PROGRAMADOR_LANZADOR") == "reinicio" and anterior == PUERTO):
         webbrowser.open(url)
     try:
         s.serve_forever()

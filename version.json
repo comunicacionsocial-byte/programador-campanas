@@ -1,8 +1,8 @@
 {
- "version": 11,
- "novedades": "Guarda tus publicaciones y prográmalas después: en el Calendario, arrástralas a un día o pulsa el +.",
+ "version": 12,
+ "novedades": "Ya no choca con otros programas de la computadora, como el panel de Rompiendo el Hielo.",
  "archivos": {
-  "programador.py": "0c5b1314ac4573faa56a8049acff44b1ebfa24b786a0c460349a8821d702f75b",
+  "programador.py": "4d95ee92f7de83e6d55f17eff0958314838583e789c8f3467045fe380e00ac67",
   "interfaz.html": "8e867b32ce4a9727e13f9310643f05764ce31e2fd15143ae411e0768a4cb57b7",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
   "LEEME.txt": "0caf214251129160b9475de91197840b39af0cbcb323331e125ddc11a61d277a"
