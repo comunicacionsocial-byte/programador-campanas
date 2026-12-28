@@ -1,10 +1,10 @@
 {
- "version": 8,
- "novedades": "Nuevo botón «Exportar a Metricool»: ZIP con fotos recortadas, videos, textos y horarios de lo aprobado.",
+ "version": 9,
+ "novedades": "«Exportar a Metricool» ahora puede guardar directamente en tu carpeta de Google Drive.",
  "archivos": {
-  "programador.py": "d5f178dfd1ab1e86fe8851aa9914a0f3d12ab71ae434fb9de3e23e1057fd0cdb",
-  "interfaz.html": "8a334bb7ef5f9499831217993405b089ed17644ccdceaca6a0f8332cc5d7140b",
+  "programador.py": "099ffc3b6a7687c6c7b6506bd780cb786135104b6a5dd7a00780c194ab52e96d",
+  "interfaz.html": "c11adddc03daa954b90d6e471c76f6914693759c10620d0dcc29ed5671d08fe6",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "8af7e9ac2db6f1b3c9df3320d163b94789d381492d5f84f11025e58c83fdea3a"
+  "LEEME.txt": "c88d29e96843ac471b3de29e01d21a82b46f643adc700abc8688f66c5d67721a"
  }
 }

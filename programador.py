@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 8          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 9          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -1017,6 +1017,39 @@ def filas_exportacion(p):
     iguales = all(recortes_de(rel(f)).get("fb") == recortes_de(rel(f)).get("ig") for f in fs)
     return fs, [redes] if iguales else [[r] for r in redes]
 
+def carpetas_drive():
+    """Busca la carpeta de Google Drive para computadoras."""
+    raices = [Path(f"{l}:/") for l in "GHIJKLMNDEF"] if os.name == "nt" else []
+    for r in raices + [Path.home(), Path.home() / "Google Drive"]:
+        for n in ("Mi unidad", "My Drive"):
+            try:
+                if (r / n).is_dir():
+                    return str(r / n)
+            except OSError:
+                pass
+    return ""
+
+def carpeta_exportar():
+    """La carpeta elegida (por ejemplo, en Google Drive) o la del programa."""
+    c = config().get("exportar_a")
+    return Path(c) if c else BASE / "exportaciones"
+
+def guardar_carpeta(d):
+    t = d["carpeta"].strip().strip('"')
+    if t:
+        c = Path(t)
+        if not c.is_absolute() or not c.parent.is_dir():
+            raise ValueError("No encuentro esa ubicación. Copia la ruta completa, por ejemplo G:\\Mi unidad\\Metricool DDRISS")
+        try:
+            c.mkdir(exist_ok=True)
+            p = c / ".prueba-programador"
+            p.write_text("ok")
+            p.unlink()
+        except OSError:
+            raise ValueError("No puedo guardar archivos en esa carpeta")
+    guardar_config(exportar_a=t)
+    return {"carpeta": str(carpeta_exportar())}
+
 def exportar(d):
     ini, fin = date.fromisoformat(d["inicio"]), date.fromisoformat(d["fin"])
     if fin < ini:
@@ -1031,9 +1064,12 @@ def exportar(d):
         if not ps:
             raise ValueError("No hay publicaciones aprobadas y futuras en esas fechas. Los borradores no se exportan")
         nombre = f"metricool_{ini}_a_{fin}_{datetime.now():%H%M%S}"
-        while (BASE / "exportaciones" / nombre).exists():
+        raiz, en_drive = carpeta_exportar(), bool(config().get("exportar_a"))
+        if en_drive and not raiz.is_dir():
+            raise ValueError("No encuentro la carpeta de exportación. Revisa que Google Drive esté abierto")
+        while (raiz / nombre).exists():
             nombre += "-2"
-        carpeta = BASE / "exportaciones" / nombre
+        carpeta = raiz / nombre
         (carpeta / "archivos").mkdir(parents=True)
         plan, ids, omitidas = [], [], []
         for p in ps:
@@ -1069,19 +1105,23 @@ def exportar(d):
         if not plan:
             shutil.rmtree(carpeta, ignore_errors=True)
             raise ValueError("No se pudo exportar ninguna. " + omitidas[0])
-        (carpeta / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), "utf-8")
         (carpeta / "ver_publicaciones.html").write_text(pagina_exportacion(plan), "utf-8")
-        destino = carpeta.with_suffix(".zip")
-        with zipfile.ZipFile(destino, "w", zipfile.ZIP_STORED) as z:
-            for f in sorted(carpeta.rglob("*")):
-                if f.is_file():
-                    z.write(f, f.relative_to(carpeta).as_posix())
+        # plan.json va al final: si existe, el paquete esta completo.
+        (carpeta / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), "utf-8")
+        peso = sum(f.stat().st_size for f in carpeta.rglob("*") if f.is_file())
+        destino = carpeta
+        if not en_drive:
+            destino = carpeta.with_name(carpeta.name + ".zip")
+            with zipfile.ZipFile(destino, "w", zipfile.ZIP_STORED) as z:
+                for f in sorted(carpeta.rglob("*")):
+                    if f.is_file():
+                        z.write(f, f.relative_to(carpeta).as_posix())
         with candado:
             for i in ids:
                 ejecutar("UPDATE publicaciones SET estado='exportada', detalle=? WHERE id=?",
                          "Ya se exportó a Metricool. Si la cambias aquí, cámbiala también allá", i)
         return {"publicaciones": len(ids), "envios": len(plan), "omitidas": omitidas, "zip": destino.name,
-                "carpeta": str(carpeta.parent), "mb": round(destino.stat().st_size / 1e6, 1),
+                "carpeta": str(carpeta.parent), "mb": round(peso / 1e6, 1),
                 "avisos": sum(bool(x["avisos"]) for x in plan)}
     finally:
         candado_publicar.release()
@@ -1106,8 +1146,11 @@ def pagina_exportacion(plan):
             "b.previousElementSibling.select();document.execCommand('copy');b.textContent='Copiado'})</script></html>")
 
 def abrir_exportaciones(d):
-    c = BASE / "exportaciones"
-    c.mkdir(exist_ok=True)
+    c = carpeta_exportar()
+    try:
+        c.mkdir(exist_ok=True)
+    except OSError:
+        raise ValueError("No encuentro la carpeta de exportación")
     if os.name == "nt":
         os.startfile(c)
     else:
@@ -1346,7 +1389,7 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/exportar": exportar, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}
@@ -1390,6 +1433,8 @@ class Web(BaseHTTPRequestHandler):
                 self.json(lista_campanas())
             elif u.path == "/api/tono":
                 self.json(tono())
+            elif u.path == "/api/carpeta":
+                self.json({"elegida": config().get("exportar_a", ""), "carpeta": str(carpeta_exportar()), "drive": carpetas_drive()})
             elif u.path == "/api/ia":
                 self.json(estado_ia())
             elif u.path == "/logo-blanco.png":

@@ -91,6 +91,8 @@
    "Exportar a Metricool" crea un ZIP en la carpeta "exportaciones" con lo APROBADO de las fechas que elijas.
    Metricool no lo importa directamente: súbelo desde el chat de Claude, o usa ver_publicaciones.html para
    copiar cada texto y subir sus archivos a mano.
+   Con Google Drive para computadoras puedes elegir una carpeta de Drive: ahí se guarda sin ZIP y Claude
+   la lee para programar en Metricool. No la compartas con enlace público.
    Lo exportado queda marcado "En Metricool" y este programa ya no lo publica.
 
 9. IMPORTANTE
