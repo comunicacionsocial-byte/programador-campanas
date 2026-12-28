@@ -1,10 +1,10 @@
 {
- "version": 9,
- "novedades": "«Exportar a Metricool» ahora puede guardar directamente en tu carpeta de Google Drive.",
+ "version": 10,
+ "novedades": "Nueva organización: Campañas, Calendario y Ajustes. Cada publicación tiene su propia ficha para guardar texto, recorte y fechas.",
  "archivos": {
-  "programador.py": "099ffc3b6a7687c6c7b6506bd780cb786135104b6a5dd7a00780c194ab52e96d",
-  "interfaz.html": "c11adddc03daa954b90d6e471c76f6914693759c10620d0dcc29ed5671d08fe6",
+  "programador.py": "b6d37dfe4ddccd55f768a34e649bd38641f2585a25f646e4857c6369b7756a35",
+  "interfaz.html": "5414d565abec89ee19cae5730e76f8aafbeec364d533fd57e7cfca5116959757",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "c88d29e96843ac471b3de29e01d21a82b46f643adc700abc8688f66c5d67721a"
+  "LEEME.txt": "db4b8c65f640f889fe1517acfd8fd8475203b59325da3e8683fefce4afc1a83d"
  }
 }

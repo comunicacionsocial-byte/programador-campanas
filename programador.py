@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 9          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 10          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -248,6 +248,10 @@ def materiales(campana):
 def lista_campanas():
     reglas = {r["nombre"]: json.loads(r["regla"]) for r in filas("SELECT * FROM campanas")}
     salida, ahora = [], datetime.now().strftime(FMT)
+    fechas = {}
+    for r in filas("SELECT id,material,cuando,estado,redes,texto,detalle FROM publicaciones WHERE estado!='cancelada' ORDER BY cuando,id"):
+        r["redes"] = r["redes"].split(",")
+        fechas.setdefault(r["material"], []).append(r)
     agenda = {r["material"]: r for r in filas(
         "SELECT material, COUNT(*) n, MIN(cuando) proxima FROM publicaciones WHERE estado IN ('borrador','aprobada')"
         " AND cuando>? GROUP BY material", ahora)}
@@ -256,6 +260,10 @@ def lista_campanas():
             ms = materiales(d.name)
             for m in ms:
                 a = agenda.get(m["material"])
+                m["fechas"] = fechas.get(m["material"], [])
+                m["titulo"] = m["nombre"] if dentro(m["material"]).is_dir() else Path(m["nombre"]).stem
+                if not m["texto"]:
+                    m["propuesta"] = texto_para(m)[0]
                 m["programadas"], m["proxima"] = (a["n"], a["proxima"]) if a else (0, None)
             salida.append({"nombre": d.name, "regla": reglas.get(d.name), "materiales": ms,
                            "imagenes": sum(m["tipo"] == "imagen" and not m["problema"] for m in ms),
@@ -736,6 +744,9 @@ def mover(cambios):
     for a, b in hechos:
         ejecutar("UPDATE publicaciones SET material=? WHERE material=?", rel(b), rel(a))
         ejecutar("UPDATE OR REPLACE recortes SET archivo=? WHERE archivo=?", rel(b), rel(a))
+        v, n = rel(a) + "/", rel(b) + "/"                # si es carpeta, tambien lo que lleva dentro
+        ejecutar("UPDATE publicaciones SET material=?||substr(material,?) WHERE substr(material,1,?)=?", n, len(v) + 1, len(v), v)
+        ejecutar("UPDATE OR REPLACE recortes SET archivo=?||substr(archivo,?) WHERE substr(archivo,1,?)=?", n, len(v) + 1, len(v), v)
 
 def agrupar(d):
     """Junta varias imagenes sueltas en una sola publicacion (carrusel), en el orden elegido."""
@@ -796,6 +807,80 @@ def eliminar_material(d):
         destino.mkdir(parents=True)
         mover([(f, destino / f.name)] + ([(t, destino / t.name)] if not f.is_dir() and t.is_file() else []))
     return {}
+
+def renombrar(m, nombre):
+    nombre = " ".join(nombre.split())
+    viejo = dentro(m["material"])
+    if nombre == (viejo.name if viejo.is_dir() else viejo.stem):
+        return m["material"]
+    if not nombre or len(nombre) > 60 or nombre[0] in "._~" or nombre[-1] == "." or re.search(r'[\\/:*?"<>|]', nombre):
+        raise ValueError("Escribe un nombre sencillo, sin signos como / : ? *")
+    nuevo = viejo.with_name(nombre if viejo.is_dir() else nombre + viejo.suffix)
+    cambios, t = [(viejo, nuevo)], viejo.with_suffix(".txt")
+    if not viejo.is_dir() and t.is_file():
+        cambios.append((t, nuevo.with_suffix(".txt")))
+    mover(cambios)
+    return rel(nuevo)
+
+def guardar_ficha(d):
+    """Guarda una publicacion completa: nombre, texto, redes y todas sus fechas."""
+    if not candado_publicar.acquire(timeout=5):
+        raise ValueError("Se está publicando en este momento. Prueba en un minuto")
+    try:
+        with candado:
+            m = next((m for m in materiales(d["material"].split("/")[0]) if m["material"] == d["material"]), None)
+            if not m:
+                raise ValueError("Esa publicación ya no existe")
+            redes = [r for r in ("fb", "ig") if r in d["redes"]]
+            if not redes:
+                raise ValueError("Elige al menos una red")
+            texto, ahora = d["texto"].strip(), datetime.now()
+            vivas = {p["id"]: p for p in filas("SELECT * FROM publicaciones WHERE material=? AND estado IN "
+                                               "('borrador','aprobada','error','vencida')", m["material"])}
+            cambios, vistos, horas = [], set(), set()
+            for f in d["fechas"]:
+                try:
+                    t = datetime.strptime(f["cuando"][:16], FMT)
+                except ValueError:
+                    raise ValueError("Completa la fecha y la hora")
+                p = vivas.get(f.get("id"))
+                if f.get("id") and not p:
+                    raise ValueError("Una de las fechas cambió mientras editabas. Abre la publicación de nuevo")
+                cuando = t.strftime(FMT)
+                if p:
+                    vistos.add(p["id"])
+                    if t <= ahora and cuando == p["cuando"]:
+                        continue                          # ya paso: se deja como esta
+                if t <= ahora:
+                    raise ValueError("La fecha " + t.strftime("%d/%m/%Y %H:%M") + " ya pasó. Elige una futura")
+                if cuando in horas:
+                    raise ValueError("Pusiste dos veces la misma fecha y hora")
+                horas.add(cuando)
+                cambios.append((p, cuando, bool(f.get("borrador"))))
+            if d.get("aprobar") and not cambios:
+                raise ValueError("Agrega una fecha para poder aprobarla")
+            if d.get("aprobar") and m["problema"]:
+                raise ValueError(m["problema"])
+            material = renombrar(m, d["nombre"])
+            if texto != m["texto"]:
+                archivo_texto(material).write_text(texto, "utf-8")
+            for i in set(vivas) - vistos:
+                ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=?", i)
+            for p, cuando, a_borrador in cambios:
+                if d.get("aprobar"):
+                    estado = "aprobada"
+                else:
+                    estado = "aprobada" if p and p["estado"] == "aprobada" and not a_borrador else "borrador"
+                if p:
+                    ejecutar("UPDATE publicaciones SET texto=?, cuando=?, redes=?, estado=?, ia=0, manual=1, intentos=0,"
+                             " proximo=NULL, detalle='' WHERE id=?", texto, cuando, ",".join(redes), estado, p["id"])
+                else:
+                    ejecutar("INSERT INTO publicaciones(campana,material,tipo,cuando,texto,redes,estado,manual)"
+                             " VALUES(?,?,?,?,?,?,?,1)", material.split("/")[0], material, m["tipo"], cuando, texto,
+                             ",".join(redes), estado)
+            return {"material": material}
+    finally:
+        candado_publicar.release()
 
 def separar(d):
     """Devuelve las imagenes de un carrusel a la campana, como publicaciones sueltas."""
@@ -941,7 +1026,7 @@ def _procesar(p):
     cfg = config()
     if cfg["prueba"]:
         ejecutar("UPDATE publicaciones SET estado='simulada', detalle=? WHERE id=?",
-                 "Modo de prueba: no se envió nada", pid)
+                 "La fecha pasó sin exportarla a Metricool, así que no se envió", pid)
         return
     res = json.loads(p["resultados"])
     def anotar():
@@ -1389,7 +1474,7 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/ficha": guardar_ficha, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}
