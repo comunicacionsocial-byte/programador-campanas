@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Programador de campanas: publica posts y reels desde carpetas en Facebook e Instagram.
 Corre en tu computadora y habla directamente con la API oficial de Meta."""
-import base64, hashlib, json, mimetypes, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time, uuid, webbrowser, io
+import base64, hashlib, json, mimetypes, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, zipfile, html as _html, threading, time, uuid, webbrowser, io
 import urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 7          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 8          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -1004,6 +1004,116 @@ def publicador():
             print("Error del publicador:", type(e).__name__, e)
         time.sleep(CICLO)
 
+# ---------------------------------------------------------------- exportar a Metricool
+def simple(t):
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:30] or "x"
+
+def filas_exportacion(p):
+    """Una fila por envio: si el recorte es distinto en cada red, Metricool necesita dos publicaciones."""
+    fs, redes = archivos_de(p["material"]), p["redes"].split(",")
+    if p["tipo"] == "reel" or len(redes) == 1:
+        return fs, [redes]
+    iguales = all(recortes_de(rel(f)).get("fb") == recortes_de(rel(f)).get("ig") for f in fs)
+    return fs, [redes] if iguales else [[r] for r in redes]
+
+def exportar(d):
+    ini, fin = date.fromisoformat(d["inicio"]), date.fromisoformat(d["fin"])
+    if fin < ini:
+        raise ValueError("La fecha final es anterior a la inicial")
+    if not candado_publicar.acquire(timeout=5):
+        raise ValueError("Se está publicando en este momento. Prueba en unos minutos")
+    try:
+        estados = ("aprobada", "exportada") if d.get("repetir") else ("aprobada", "aprobada")
+        ps = filas("SELECT * FROM publicaciones WHERE estado IN (?,?) AND cuando>? AND cuando>=? AND cuando<? "
+                   "AND resultados='{}' AND upper(campana) NOT LIKE 'EJEMPLO%' ORDER BY cuando,id", *estados,
+                   datetime.now().strftime(FMT), ini.isoformat(), (fin + timedelta(days=1)).isoformat())
+        if not ps:
+            raise ValueError("No hay publicaciones aprobadas y futuras en esas fechas. Los borradores no se exportan")
+        nombre = f"metricool_{ini}_a_{fin}_{datetime.now():%H%M%S}"
+        while (BASE / "exportaciones" / nombre).exists():
+            nombre += "-2"
+        carpeta = BASE / "exportaciones" / nombre
+        (carpeta / "archivos").mkdir(parents=True)
+        plan, ids, omitidas = [], [], []
+        for p in ps:
+            creados = []
+            try:
+                fs, envios = filas_exportacion(p)
+                nuevas = []
+                for redes in envios:
+                    archivos = []
+                    for i, f in enumerate(fs, 1):
+                        base = f"{p['cuando'][:16].replace(':', '').replace('T', '_')}_{simple(p['campana'])}_{p['id']}_{'-'.join(redes)}_{i}"
+                        if p["tipo"] == "reel":
+                            destino = carpeta / "archivos" / (base + f.suffix.lower())
+                            creados.append(destino)
+                            shutil.copyfile(f, destino)
+                        else:
+                            b, n = preparar_foto(f, "ig" if "ig" in redes else "fb")
+                            destino = carpeta / "archivos" / (base + (".png" if n.lower().endswith(".png") else ".jpg"))
+                            creados.append(destino)
+                            destino.write_bytes(b)
+                        archivos.append("archivos/" + destino.name)
+                    nuevas.append({"id": p["id"], "fecha": p["cuando"][:10], "hora": p["cuando"][11:16],
+                                   "zona": "America/Guatemala", "campana": p["campana"],
+                                   "publicacion": Path(p["material"]).name, "tipo": "REEL" if p["tipo"] == "reel" else "POST",
+                                   "redes": [{"fb": "facebook", "ig": "instagram"}[r] for r in redes], "texto": p["texto"],
+                                   "archivos": archivos, "avisos": avisos(fs, p["tipo"], p["texto"]) if "ig" in redes else []})
+                plan += nuevas
+                ids.append(p["id"])
+            except (OSError, ValueError) as e:
+                for c in creados:
+                    c.unlink(missing_ok=True)
+                omitidas.append(f"{p['campana']} ({p['cuando'].replace('T', ' ')}): {e if isinstance(e, ValueError) else 'no se pudo copiar el archivo'}")
+        if not plan:
+            shutil.rmtree(carpeta, ignore_errors=True)
+            raise ValueError("No se pudo exportar ninguna. " + omitidas[0])
+        (carpeta / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), "utf-8")
+        (carpeta / "ver_publicaciones.html").write_text(pagina_exportacion(plan), "utf-8")
+        destino = carpeta.with_suffix(".zip")
+        with zipfile.ZipFile(destino, "w", zipfile.ZIP_STORED) as z:
+            for f in sorted(carpeta.rglob("*")):
+                if f.is_file():
+                    z.write(f, f.relative_to(carpeta).as_posix())
+        with candado:
+            for i in ids:
+                ejecutar("UPDATE publicaciones SET estado='exportada', detalle=? WHERE id=?",
+                         "Ya se exportó a Metricool. Si la cambias aquí, cámbiala también allá", i)
+        return {"publicaciones": len(ids), "envios": len(plan), "omitidas": omitidas, "zip": destino.name,
+                "carpeta": str(carpeta.parent), "mb": round(destino.stat().st_size / 1e6, 1),
+                "avisos": sum(bool(x["avisos"]) for x in plan)}
+    finally:
+        candado_publicar.release()
+
+def pagina_exportacion(plan):
+    e, partes = _html.escape, []
+    for x in plan:
+        medios = "".join(f'<video controls preload="metadata" src="{e(a)}"></video>' if x["tipo"] == "REEL"
+                         else f'<img alt="" loading="lazy" src="{e(a)}">' for a in x["archivos"])
+        partes.append(f"<section><h2>{e(x['fecha'])} a las {e(x['hora'])}</h2><p>{e(x['campana'])}: {e(x['publicacion'])}. "
+                      f"{'Reel' if x['tipo'] == 'REEL' else 'Post'} en {e(' y '.join(r.capitalize() for r in x['redes']))}</p>"
+                      + "".join(f'<p class="a">{e(a)}</p>' for a in x["avisos"])
+                      + f"<div>{medios}</div><textarea readonly rows='6'>{e(x['texto'])}</textarea><button>Copiar texto</button>"
+                      f"<p class='n'>{e(', '.join(x['archivos']))}</p></section>")
+    return ("<!DOCTYPE html><html lang='es'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+            "<title>Publicaciones para Metricool</title><style>body{font:16px/1.5 'Segoe UI',sans-serif;color:#142957;background:#f4f7fb;"
+            "max-width:820px;margin:auto;padding:24px}section{background:#fff;border-left:5px solid #1f96d2;padding:16px 20px;margin:0 0 18px}"
+            "h2{margin:0;font-size:19px}p{margin:4px 0 10px}div{display:flex;gap:8px;overflow:auto}img,video{height:220px}"
+            "textarea{width:100%;box-sizing:border-box;margin:12px 0 6px;font:inherit;padding:8px}button{font:inherit;padding:6px 14px}"
+            ".a{color:#a8330f}.n{color:#53648a;font-size:13px;overflow-wrap:anywhere}</style><h1>Publicaciones para Metricool</h1>"
+            + "".join(partes) + "<script>document.querySelectorAll('button').forEach(b=>b.onclick=()=>{"
+            "b.previousElementSibling.select();document.execCommand('copy');b.textContent='Copiado'})</script></html>")
+
+def abrir_exportaciones(d):
+    c = BASE / "exportaciones"
+    c.mkdir(exist_ok=True)
+    if os.name == "nt":
+        os.startfile(c)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(c)])
+    return {}
+
 # ---------------------------------------------------------------- actualizaciones
 CRUDO = os.environ.get("ACTUALIZAR_URL", "https://raw.githubusercontent.com")
 ACTUALIZABLES = {"programador.py", "interfaz.html", "logo-blanco.png", "LEEME.txt"}   # nunca campanas ni datos
@@ -1236,7 +1346,7 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/eliminar": eliminar_material,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/exportar": exportar, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}

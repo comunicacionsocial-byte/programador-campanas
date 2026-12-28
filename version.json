@@ -1,10 +1,10 @@
 {
- "version": 7,
- "novedades": "Cada campaña ahora se organiza en publicaciones: una imagen, carrusel o reel. Nuevo botón «Nueva publicación».",
+ "version": 8,
+ "novedades": "Nuevo botón «Exportar a Metricool»: ZIP con fotos recortadas, videos, textos y horarios de lo aprobado.",
  "archivos": {
-  "programador.py": "6f191da8d7f19a905a3c04e9172c477358155b3d13ccabfebfe5ac6c411f9b07",
-  "interfaz.html": "3cc14c78d3e676d9ddb5c8c4bf7f2992a1e6f802a51a5a34c6ae6f2f7000dbdc",
+  "programador.py": "d5f178dfd1ab1e86fe8851aa9914a0f3d12ab71ae434fb9de3e23e1057fd0cdb",
+  "interfaz.html": "8a334bb7ef5f9499831217993405b089ed17644ccdceaca6a0f8332cc5d7140b",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "f2a807671bcd3967efd838b8ad6998d7adbc76aefe1b6724d0ac2de73ce3a0e8"
+  "LEEME.txt": "8af7e9ac2db6f1b3c9df3320d163b94789d381492d5f84f11025e58c83fdea3a"
  }
 }

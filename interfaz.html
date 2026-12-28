@@ -52,7 +52,7 @@ input:not([type=checkbox]),textarea,select{border:1px solid #a6b6d1;border-radiu
 <nav><button id="bTono" class="liso">Tono institucional</button><button id="bConectar" class="liso">Conectar Meta</button><button id="bVer" class="liso">Actualizaciones</button><p id="cuenta"></p><p id="ruta"></p></nav></aside>
 <main><div class="arriba"><div id="franja" class="franja"></div><button id="bModo"></button><button id="bPausa"></button></div><div id="atencion" class="franja ojo" hidden></div>
 <div id="nueva" class="franja" style="margin-bottom:12px" hidden></div>
-<div class="barra"><button id="ant" aria-label="Mes anterior">‹</button><button id="sig" aria-label="Mes siguiente">›</button><h2 id="mes"></h2><button id="elegir">Seleccionar</button><button id="faltan"></button><button id="aprobar" class="p"></button></div>
+<div class="barra"><button id="ant" aria-label="Mes anterior">‹</button><button id="sig" aria-label="Mes siguiente">›</button><h2 id="mes"></h2><button id="bExp">Exportar a Metricool</button><button id="elegir">Seleccionar</button><button id="faltan"></button><button id="aprobar" class="p"></button></div>
 <div class="filtros" id="filtros" role="group" aria-label="Filtrar el calendario"></div>
 <div class="grupo" id="grupo" hidden><b id="gn"></b><button id="gt1">Todas las visibles</button><button id="gt0">Ninguna</button><span class="sep"></span><button id="ga">Aleatorizar fechas</button><button id="gq" class="mal">Quitar</button><button id="gp" class="p">Aprobar</button></div>
 <div class="rueda"><div class="cal" id="cal"></div></div></main>
@@ -61,7 +61,7 @@ input:not([type=checkbox]),textarea,select{border:1px solid #a6b6d1;border-radiu
 const $=s=>document.querySelector(s),f=$('#f'),dlg=$('#dlg');
 const h=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
 const DIAS=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'],COL=['#1f96d2','#6f8fd8','#12b0bd','#9cc9ea','#4a6fb0','#7fa8b8','#b7b9e6','#8b99b5'];
-const EST={borrador:'Borrador',aprobada:'Aprobada',publicando:'Publicando…',publicada:'Publicada',simulada:'Simulada',error:'Error',revisar:'Revisar',vencida:'No salió'};
+const EST={borrador:'Borrador',aprobada:'Aprobada',publicando:'Publicando…',publicada:'Publicada',simulada:'Simulada',exportada:'En Metricool',error:'Error',revisar:'Revisar',vencida:'No salió'};
 let mes,E,C=[],tt,filtro='',parar=null,modo=false,sel=new Set;
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 mes=iso(new Date()).slice(0,7);
@@ -86,7 +86,7 @@ async function pintar(){E=await api('/api/mes?mes='+mes);const g=E.config;
  const V=E.version;$('#bVer').textContent='Versión '+V.actual+(V.version?': hay una nueva':'');$('#nueva').hidden=!V.version;$('#nueva').innerHTML=V.version?`<b>Hay una versión nueva (${V.version}).</b> ${h(V.novedades)} <button id="act" class="p" style="margin-left:8px">Actualizar ahora</button>`:'';if(V.version)$('#act').onclick=hacer(actualizar);
  $('#ruta').textContent='Carpeta: '+E.carpeta;
  const [a,m]=mes.split('-');$('#mes').textContent=new Date(a,m-1,1).toLocaleDateString('es',{month:'long',year:'numeric'});
- const M=E.pubs.filter(p=>p.cuando.startsWith(mes)),FI={'':['Todas',p=>1],sin:['Sin texto',p=>!p.texto],ia:['Texto por revisar',p=>p.ia&&p.estado==='borrador'],borrador:['Borradores',p=>p.estado==='borrador'],aprobada:['Aprobadas',p=>p.estado==='aprobada'],publicada:['Publicadas',p=>p.estado==='publicada'],mal:['Con problemas',p=>['error','revisar','vencida'].includes(p.estado)]};
+ const M=E.pubs.filter(p=>p.cuando.startsWith(mes)),FI={'':['Todas',p=>1],sin:['Sin texto',p=>!p.texto],ia:['Texto por revisar',p=>p.ia&&p.estado==='borrador'],borrador:['Borradores',p=>p.estado==='borrador'],aprobada:['Aprobadas',p=>p.estado==='aprobada'],exportada:['Exportadas',p=>p.estado==='exportada'],publicada:['Publicadas',p=>p.estado==='publicada'],mal:['Con problemas',p=>['error','revisar','vencida'].includes(p.estado)]};
  $('#filtros').innerHTML=Object.entries(FI).map(([k,[n,t]])=>`<button data-f="${k}" aria-pressed="${k===filtro}">${n} ${M.filter(t).length}</button>`).join('');$('#filtros').querySelectorAll('button').forEach(b=>b.onclick=()=>{filtro=b.dataset.f;hacer(pintar)()});
  const vac=vacias();$('#faltan').hidden=!vac.length&&!parar;if(!parar)$('#faltan').textContent=`Escribir ${vac.length} textos que faltan`;
  const nb=M.filter(p=>p.estado==='borrador'&&!p.ia).length;$('#aprobar').hidden=!nb;$('#aprobar').textContent=`Aprobar ${nb} borradores del mes`;
@@ -97,6 +97,16 @@ async function pintar(){E=await api('/api/mes?mes='+mes);const g=E.config;
  $('#cal').innerHTML=s;document.querySelectorAll('.pub').forEach(b=>{const id=+b.dataset.id;if(modo)b.setAttribute('aria-pressed',sel.has(id));b.onclick=()=>{if(!modo)return editarPub(E.pubs.find(p=>p.id===id));sel.has(id)?sel.delete(id):sel.add(id);b.setAttribute('aria-pressed',sel.has(id));contar()}});contar()}
 const contar=()=>{const v=new Set(E.pubs.map(p=>p.id));[...sel].forEach(i=>v.has(i)||sel.delete(i));$('#grupo').hidden=!modo;$('#elegir').textContent=modo?'Terminar selección':'Seleccionar';$('#gn').textContent=sel.size?sel.size+' seleccionadas':'Toca las publicaciones que quieras';['ga','gq','gp'].forEach(k=>$('#'+k).disabled=!sel.size)};
 const marcar=si=>{document.querySelectorAll('.pub').forEach(b=>{const id=+b.dataset.id;if(si)sel.add(id);else sel.delete(id);b.setAttribute('aria-pressed',si)});contar()};
+$('#bExp').onclick=()=>{const [a,m]=mes.split('-'),hoy=iso(new Date()),p=mes+'-01',u=iso(new Date(a,m,0));
+ abrir(`<h2>Exportar a Metricool</h2><p>Crea un ZIP con las publicaciones <b>aprobadas</b> de estas fechas: fotos recortadas para cada red, videos, textos y horarios.</p>
+ <div class="fila"><div><label for="xi">Desde</label><input id="xi" type="date" value="${p>hoy?p:hoy}"></div><div><label for="xf">Hasta</label><input id="xf" type="date" value="${u}"></div></div>
+ <label class="in" style="margin-top:12px"><input type="checkbox" id="xr">Incluir las que ya exporté antes</label><p class="nota">Las exportadas quedan marcadas «En Metricool» y este programa ya no las publica.</p>
+ <div id="xm" class="franja" role="status" style="margin-top:12px" hidden></div><div class="pie"><button type="button" id="xa" hidden>Abrir la carpeta</button><span class="sep"></span>${cerrar}<button type="button" class="p" id="xe">Exportar</button></div>`);
+ $('#xa').onclick=hacer(async()=>{await api('/api/abrir',{})});
+ $('#xe').onclick=hacer(async()=>{const q=$('#xm');q.hidden=false;q.className='franja';q.textContent='Preparando los archivos…';
+  try{const r=await api('/api/exportar',{inicio:$('#xi').value,fin:$('#xf').value,repetir:$('#xr').checked});await pintar();$('#xa').hidden=false;
+   q.innerHTML=`<b>${r.publicaciones===1?'1 publicación exportada':r.publicaciones+' publicaciones exportadas'}</b> en ${h(r.zip)} (${r.mb} MB).${r.envios>r.publicaciones?' Son '+r.envios+' en Metricool, porque algunas llevan un recorte distinto en cada red.':''}${r.avisos?`<div class="aviso">${r.avisos} tienen avisos. Revísalos en ver_publicaciones.html.</div>`:''}${r.omitidas.map(o=>`<div class="aviso">No se exportó: ${h(o)}</div>`).join('')}<div class="nota">${h(r.carpeta)}</div>`}
+  catch(e){q.className='franja ojo';q.textContent=e.message}})};
 $('#elegir').onclick=()=>{modo=!modo;sel.clear();hacer(pintar)()};$('#gt1').onclick=()=>marcar(true);$('#gt0').onclick=()=>{sel.clear();marcar(false)};
 const grupo=(accion,dicho)=>async()=>{try{if(accion==='quitar'&&!confirm('¿Quitar '+sel.size+' publicaciones del calendario? Los archivos no se borran.'))return;if(accion==='aprobar'&&!conTexto(E.pubs.filter(p=>sel.has(p.id))))return;const r=await api('/api/grupo',{accion,ids:[...sel]});await pintar();toast(r.n+' '+dicho+(r.omitidas?'. '+r.omitidas+' no cambiaron'+(accion==='aprobar'?' (ya aprobadas, pasadas o con texto por revisar)':' (publicadas, pasadas o sin otra con quien intercambiar)'):''))}catch(e){toast(e.message)}};
 $('#ga').onclick=grupo('aleatorizar','publicaciones mezcladas');$('#gq').onclick=grupo('quitar','quitadas');$('#gp').onclick=grupo('aprobar','aprobadas');
