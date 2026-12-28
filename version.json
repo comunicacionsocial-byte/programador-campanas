@@ -1,10 +1,10 @@
 {
- "version": 12,
- "novedades": "Ya no choca con otros programas de la computadora, como el panel de Rompiendo el Hielo.",
+ "version": 13,
+ "novedades": "Envío automático: lo programado se manda solo a tu carpeta de Drive 7 días antes de su fecha.",
  "archivos": {
-  "programador.py": "4d95ee92f7de83e6d55f17eff0958314838583e789c8f3467045fe380e00ac67",
-  "interfaz.html": "8e867b32ce4a9727e13f9310643f05764ce31e2fd15143ae411e0768a4cb57b7",
+  "programador.py": "e5ed3c5738aa61545e968afd1f1fb5b483ae6ddf52b7a2ab3d9eca4a48c277bb",
+  "interfaz.html": "a1050f0770a4e73cd732a1bfbc7eb0c21ec357e58b6b0d1a3371d64c25ab1ba8",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "0caf214251129160b9475de91197840b39af0cbcb323331e125ddc11a61d277a"
+  "LEEME.txt": "1c052907b3ac4a7b2496c182e0eb4be224c9879c52ef790d20cde6db126f70cb"
  }
 }

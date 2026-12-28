@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 12          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 13          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -1085,6 +1085,7 @@ def publicador():
     while True:
         try:
             revisar_pendientes()
+            autoexportar()
         except Exception as e:
             print("Error del publicador:", type(e).__name__, e)
         time.sleep(CICLO)
@@ -1133,6 +1134,7 @@ def guardar_carpeta(d):
         except OSError:
             raise ValueError("No puedo guardar archivos en esa carpeta")
     guardar_config(exportar_a=t)
+    auto.update(firma=None, fallo=None, mensaje="")
     return {"carpeta": str(carpeta_exportar())}
 
 def exportar(d):
@@ -1204,12 +1206,39 @@ def exportar(d):
         with candado:
             for i in ids:
                 ejecutar("UPDATE publicaciones SET estado='exportada', detalle=? WHERE id=?",
-                         "Ya se exportó a Metricool. Si la cambias aquí, cámbiala también allá", i)
+                         "Ya se envió hacia Metricool. Si la cambias aquí, cámbiala también allá", i)
         return {"publicaciones": len(ids), "envios": len(plan), "omitidas": omitidas, "zip": destino.name,
                 "carpeta": str(carpeta.parent), "mb": round(peso / 1e6, 1),
                 "avisos": sum(bool(x["avisos"]) for x in plan)}
     finally:
         candado_publicar.release()
+
+DIAS_AUTO = 7            # con cuantos dias de anticipacion se envia solo a Drive
+CALMA = float(os.environ.get("PROGRAMADOR_CALMA", "600"))      # segundos sin cambios antes de enviar
+auto = {"firma": None, "desde": 0.0, "fallo": None, "mensaje": ""}
+
+def autoexportar():
+    """Envia solo a la carpeta de Drive lo programado para los proximos dias, cuando ya nadie lo esta moviendo."""
+    c = config()
+    if not c.get("exportar_a") or not c.get("auto_exportar", True) or not c["prueba"] or c["pausado"]:
+        return
+    hoy = date.today()
+    ps = filas("SELECT id,material,cuando,texto,redes FROM publicaciones WHERE estado='aprobada' AND resultados='{}' AND cuando>?"
+               " AND cuando<? AND upper(campana) NOT LIKE 'EJEMPLO%' ORDER BY id", datetime.now().strftime(FMT),
+               (hoy + timedelta(days=DIAS_AUTO + 1)).isoformat())
+    firma = json.dumps(ps)
+    if not ps or firma == auto["fallo"]:
+        return
+    if firma != auto["firma"]:
+        auto.update(firma=firma, desde=time.time())
+        return
+    if time.time() - auto["desde"] < CALMA:
+        return
+    try:
+        r = exportar({"inicio": hoy.isoformat(), "fin": (hoy + timedelta(days=DIAS_AUTO)).isoformat()})
+        auto["mensaje"] = ("No se pudo enviar: " + "; ".join(r["omitidas"])) if r["omitidas"] else ""
+    except ValueError as e:
+        auto.update(fallo=firma, mensaje="No se pudo enviar a Drive: " + str(e))
 
 def pagina_exportacion(plan):
     e, partes = _html.escape, []
@@ -1399,7 +1428,8 @@ def ver_mes(mes):
     return {"hoy": date.today().isoformat(), "dias": dias, "pubs": pubs, "atencion": atencion,
             "borradores": filas("SELECT COUNT(*) n FROM publicaciones WHERE estado='borrador'")[0]["n"],
             "config": {"prueba": c["prueba"], "pausado": c["pausado"], "conectado": bool(c.get("token")),
-                       "pagina": c.get("pagina"), "ig": c.get("ig")}, "version": estado_version(), "carpeta": str(CARPETA)}
+                       "pagina": c.get("pagina"), "ig": c.get("ig")}, "version": estado_version(), "auto": {"activo": bool(c.get("exportar_a")) and c.get("auto_exportar", True), "dias": DIAS_AUTO,
+                                                    "mensaje": auto["mensaje"]}, "carpeta": str(CARPETA)}
 
 def accion_publicacion(d):
     p = filas("SELECT * FROM publicaciones WHERE id=?", int(d["id"]))
@@ -1466,7 +1496,8 @@ def aprobar_todo(d):
 def ajustes(d):
     if d.get("prueba") is False and not config().get("token"):
         raise ValueError("Primero conecta la cuenta de Meta")
-    guardar_config(**{k: bool(d[k]) for k in ("prueba", "pausado") if k in d})
+    guardar_config(**{k: bool(d[k]) for k in ("prueba", "pausado", "auto_exportar") if k in d})
+    auto.update(firma=None, fallo=None)
     return {}
 
 RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publicacion": accion_publicacion,

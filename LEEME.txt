@@ -86,13 +86,14 @@
    Nunca se tocan "campanas" ni tus datos. La versión anterior queda en datos/respaldos.
    Protege tu cuenta de GitHub con verificación en dos pasos: quien la controle puede cambiar el programa.
 
-8. EXPORTAR A METRICOOL
-   "Exportar a Metricool" crea un ZIP en la carpeta "exportaciones" con lo PROGRAMADO de las fechas que elijas.
-   Metricool no lo importa directamente: súbelo desde el chat de Claude, o usa ver_publicaciones.html para
-   copiar cada texto y subir sus archivos a mano.
-   Con Google Drive para computadoras puedes elegir una carpeta de Drive: ahí se guarda sin ZIP y Claude
-   la lee para programar en Metricool. No la compartas con enlace público.
-   Lo exportado queda marcado "En Metricool" y este programa ya no lo publica.
+8. ENVIAR A METRICOOL
+   AUTOMÁTICO: con una carpeta de Google Drive elegida (Ajustes), lo PROGRAMADO se envía solo 7 días antes
+   de su fecha, cuando pasan 10 minutos sin cambios. Claude lo carga en Metricool tres veces al día.
+   El programa debe estar abierto un rato cada semana y Google Drive sincronizando.
+   Programa con al menos un día de anticipación.
+   Lo enviado queda marcado "Enviada". Si después cambias algo aquí, cámbialo también en Metricool.
+   MANUAL: "Exportar a Metricool" en el Calendario. Sin carpeta de Drive crea un ZIP en "exportaciones".
+   Los borradores y la campaña EJEMPLO nunca se envían.
 
 9. IMPORTANTE
    La computadora debe estar encendida, sin suspender y con internet a la hora de publicar.
