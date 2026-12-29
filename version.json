@@ -1,8 +1,8 @@
 {
- "version": 14,
- "novedades": "Copia de respaldo, aviso de publicada con enlace, TikTok, cambios que se envían solos y portada de reels",
+ "version": 15,
+ "novedades": "Recibe correcciones de texto desde Drive",
  "archivos": {
-  "programador.py": "b5b75ce31c0a05448a4ee57ff276cf88066434a5eb754acdd33cef97597489ee",
+  "programador.py": "c048ce8338ac7f58e3f0e3926752548d6a2c1ef7a524dbef92690584a3bddca2",
   "interfaz.html": "a060d1e31e9aca90fe99c7e004264a36dd7bd31777dafa3d6f4171138d4dce1f",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
   "LEEME.txt": "f3fbb7b6b94ba9d190416b8098729e56f7f10bc10a5f9cca9fb9857b2088d093"

@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 14          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 15          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -1298,7 +1298,7 @@ def leer_estado(forzar=False):
     if not raiz.is_dir():
         return
     ya = {r["nombre"] for r in filas("SELECT nombre FROM leidos")}
-    nuevos = [f for t in ("cargado__*.json", "parcial__*.json", "estado__*.json") for f in raiz.glob(t) if f.name not in ya]
+    nuevos = [f for t in ("cargado__*.json", "parcial__*.json", "estado__*.json", "texto__*.json") for f in raiz.glob(t) if f.name not in ya]
     for f in sorted(nuevos, key=lambda f: (f.stat().st_mtime, f.name)):
         try:
             lista = json.loads(f.read_text("utf-8-sig"))["publicaciones"]
@@ -1311,8 +1311,25 @@ def leer_estado(forzar=False):
             continue
         with candado:
             for e in sorted((e for e in lista if isinstance(e, dict)), key=lambda e: e.get("resultado", e.get("estado")) == "borrador"):
-                aplicar_estado(e)                 # los detenidos al final, para que se vean
+                (corregir_texto if f.name.startswith("texto__") else aplicar_estado)(e)      # los detenidos al final, para que se vean
             ejecutar("INSERT OR IGNORE INTO leidos VALUES(?)", f.name)
+
+def corregir_texto(e):
+    """Pone aqui el texto que ya se corrigio en Metricool. Solo si el de aqui sigue siendo el anterior."""
+    limpio = lambda t: " ".join(str(t).split())
+    antes, nuevo = limpio(e.get("antes") or ""), str(e.get("texto") or "").strip()
+    if not antes or not nuevo or len(nuevo) > 5000 or not isinstance(e.get("id"), int):
+        return
+    for p in filas("SELECT * FROM publicaciones WHERE id=? AND estado NOT IN ('publicando','cancelada','por_quitar')", e["id"]):
+        if limpio(p["texto"]) != antes:
+            continue
+        ejecutar("UPDATE publicaciones SET texto=? WHERE id=?", nuevo, p["id"])
+        try:
+            t = archivo_texto(p["material"])
+            if t.is_file() and limpio(leer_texto(t)) == antes:
+                t.write_text(nuevo, "utf-8")
+        except (OSError, ValueError):
+            pass
 
 def aplicar_estado(e):
     try:
