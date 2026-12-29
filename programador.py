@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Programador de campanas: publica posts y reels desde carpetas en Facebook e Instagram.
 Corre en tu computadora y habla directamente con la API oficial de Meta."""
+import queue
 import base64, hashlib, json, mimetypes, os, random, re, shutil, sqlite3, subprocess, sys, tempfile, unicodedata, zipfile, html as _html, threading, time, uuid, webbrowser, io
 import urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta
@@ -12,7 +13,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 15          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 16          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -561,7 +562,7 @@ def instrucciones(d, con_imagen):
              "- Responde únicamente con el texto de la publicación, sin títulos, comillas, asteriscos ni explicaciones.")
     if t["ejemplos"]:
         s.append("EJEMPLOS APROBADOS. Imita su estilo, no copies sus datos ni su tema:\n\n" +
-                 "\n\n---\n\n".join(e[:1200] for e in t["ejemplos"][-5:]))
+                 "\n\n---\n\n".join(e[:900] for e in t["ejemplos"][-3:]))
     u = [f"CAMPAÑA: {camp}", f"ARCHIVO: {Path(d['material']).stem}"]
     if datos:
         u.append("DATOS OFICIALES:\n" + datos)
@@ -611,15 +612,42 @@ def limpiar(texto):
     texto = re.sub(r"^(aquí (tienes|está|va)|claro|por supuesto)[^\n]*:\s*\n+", "", texto, flags=re.I)
     return texto.strip().strip('"“”«»').strip()
 
-def redactar(d):
-    """Devuelve una propuesta. No la guarda ni la aprueba."""
-    imgs = imagenes_ia(d)
+def necesita_ver(d):
+    """Mirar las imagenes es lo mas lento: al reescribir se parte del texto, salvo que se pida lo contrario."""
+    return not sin_cierre(d.get("texto", ""), d["campana"]) or bool(
+        re.search(r"im[aá]gen|foto|video|dise[ñn]o|afiche|l[aá]mina|dice", d.get("instruccion") or "", re.I))
+
+def cuerpo_ia(mensajes, largo=0):
+    # num_ctx debe ser estable: si cambia, Ollama vuelve a cargar el modelo entero
+    return {"model": tono()["modelo"], "stream": True, "think": False, "keep_alive": "30m",
+            "options": {"temperature": 0.6, "num_ctx": 4096 if largo < 6500 else 8192, "num_predict": 500},
+            "messages": mensajes}
+
+def calentar(d=None):
+    """Abre el modelo mientras la persona mira la publicacion, para no esperar despues."""
+    def abrir():
+        if candado_ia.acquire(blocking=False):
+            try:
+                ollama("/api/chat", cuerpo_ia([]), 180).read()
+            except (ValueError, OSError):
+                pass
+            finally:
+                candado_ia.release()
+    threading.Thread(target=abrir, daemon=True).start()
+    return {}
+
+def escribir(d, avisar, seguir=lambda: True):
+    """Escribe el texto y va avisando: fase, texto parcial. Devuelve la propuesta y cuanto tardo cada parte."""
+    imgs = imagenes_ia(d) if necesita_ver(d) else []
     sistema, usuario = instrucciones(d, bool(imgs))
-    cuerpo = {"model": tono()["modelo"], "stream": False, "think": False, "keep_alive": "15m",
-              "options": {"temperature": 0.6, "num_ctx": 8192, "num_predict": 900},
-              "messages": [{"role": "system", "content": sistema},
-                           {"role": "user", "content": usuario, **({"images": imgs} if imgs else {})}]}
+    cuerpo = cuerpo_ia([{"role": "system", "content": sistema},
+                        {"role": "user", "content": usuario, **({"images": imgs} if imgs else {})}], len(sistema + usuario))
+    if candado_ia.locked():
+        avisar({"fase": "Esperando a que termine otro texto"})
     with candado_ia:                                      # de uno en uno para no saturar el equipo
+        if not seguir():
+            return None
+        avisar({"fase": f"Mirando {len(imgs)} imágenes" if len(imgs) > 1 else "Mirando la imagen" if imgs else "Pensando"})
         try:
             r = ollama("/api/chat", cuerpo)
         except ValueError as e:
@@ -627,12 +655,31 @@ def redactar(d):
                 raise
             del cuerpo["think"]
             r = ollama("/api/chat", cuerpo)
-        with r:
-            m = json.loads(r.read())
-    texto = sin_cierre(limpiar(m["message"]["content"]), d["campana"])
-    if not texto or m.get("done_reason") == "length":
+        partes, m = [], {}
+        with r:                                           # al cerrarla, Ollama deja de escribir
+            try:
+                for linea in r:
+                    if not linea.strip():
+                        continue
+                    m = json.loads(linea)
+                    if m.get("error"):
+                        raise ValueError("La IA local respondió con un error: " + str(m["error"])[:200])
+                    partes.append(m.get("message", {}).get("content", ""))
+                    if not seguir():
+                        return None
+                    avisar({"parcial": limpiar("".join(partes))})
+            except (TimeoutError, OSError):
+                raise ValueError("La IA local dejó de responder. Inténtalo de nuevo")
+    texto = sin_cierre(limpiar("".join(partes)), d["campana"])
+    if not texto or m.get("done_reason") in ("length", None):
         raise ValueError("La IA no terminó el texto. Inténtalo de nuevo o usa otro modelo")
-    return {"texto": "\n\n".join(x for x in (texto, tono()["cierre"], etiquetas(d["campana"])) if x)}
+    seg = lambda k: round(m.get(k, 0) / 1e9)
+    return {"texto": "\n\n".join(x for x in (texto, tono()["cierre"], etiquetas(d["campana"])) if x),
+            "tiempos": {"abrir": seg("load_duration"), "leer": seg("prompt_eval_duration"), "escribir": seg("eval_duration")}}
+
+def redactar(d):
+    """Devuelve una propuesta. No la guarda ni la aprueba."""
+    return escribir(d, lambda x: None)
 
 def dudas(texto, campana):
     """Cifras, enlaces y palabras vetadas de un texto generado que nadie ha confirmado."""
@@ -1837,7 +1884,7 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/portada": guardar_portada, "/api/restaurar": restaurar,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/calentar": calentar, "/api/portada": guardar_portada, "/api/restaurar": restaurar,
          "/api/respaldo": carpeta_respaldo, "/api/respaldar": lambda d: en_respaldo(hacer_respaldo, "Copia al día"), "/api/ficha": guardar_ficha, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
@@ -1939,11 +1986,43 @@ class Web(BaseHTTPRequestHandler):
                 self.wfile.write(t)
                 falta -= len(t)
 
+    def escribir_vivo(self, d):
+        """Manda el texto linea por linea mientras la IA lo escribe. Si la persona lo detiene, se corta."""
+        cola, vivo = queue.Queue(), threading.Event()
+        vivo.set()
+        def trabajo():
+            try:
+                cola.put({"listo": escribir(d, cola.put, vivo.is_set)})
+            except (ValueError, OSError) as e:
+                cola.put({"fallo": str(e)})
+            except Exception as e:
+                cola.put({"fallo": f"Error inesperado: {type(e).__name__} {e}"})
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        threading.Thread(target=trabajo, daemon=True).start()
+        try:
+            while True:
+                try:
+                    x = cola.get(timeout=1)
+                except queue.Empty:
+                    x = {}                                # latido: asi se nota si cerraron la pagina
+                self.wfile.write(json.dumps(x).encode() + b"\n")
+                self.wfile.flush()
+                if "listo" in x or "fallo" in x:
+                    return
+        except OSError:
+            pass
+        finally:
+            vivo.clear()
+
     def do_POST(self):
         if not self.permitido():
             return
         u = urllib.parse.urlparse(self.path)
-        if self.headers.get("X-Programador") != "1" or (u.path not in RUTAS and u.path != "/api/subir"):
+        if self.headers.get("X-Programador") != "1" or (u.path not in RUTAS and u.path not in ("/api/subir", "/api/escribir")):
             return self.send_error(403)
         try:
             if u.path == "/api/subir":
@@ -1951,6 +2030,8 @@ class Web(BaseHTTPRequestHandler):
                 return self.json(recibir_archivo(dict(urllib.parse.parse_qsl(u.query))["ruta"], self.rfile,
                                                  int(self.headers["Content-Length"])))
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            if u.path == "/api/escribir":
+                return self.escribir_vivo(d)
             self.json(RUTAS[self.path](d))
         except (ValueError, ErrorMeta) as e:
             self.json({"error": str(e)}, 400)

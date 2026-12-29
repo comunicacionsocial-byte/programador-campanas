@@ -1,10 +1,10 @@
 {
- "version": 15,
- "novedades": "Recibe correcciones de texto desde Drive",
+ "version": 16,
+ "novedades": "La IA escribe más rápido y se ve mientras escribe",
  "archivos": {
-  "programador.py": "c048ce8338ac7f58e3f0e3926752548d6a2c1ef7a524dbef92690584a3bddca2",
-  "interfaz.html": "a060d1e31e9aca90fe99c7e004264a36dd7bd31777dafa3d6f4171138d4dce1f",
+  "programador.py": "50712adb6a7b20168af910d69edde56edb2690512afb65d9384fd94da3abae57",
+  "interfaz.html": "be7e34b06a373e211f6e51f92460cc703d42ef2e346d62cc413fc9b9d60fbf28",
   "logo-blanco.png": "e79df0668d0e73cc3262364bae58911965a2fd2fc9aefccd6c539eb1194b8a24",
-  "LEEME.txt": "f3fbb7b6b94ba9d190416b8098729e56f7f10bc10a5f9cca9fb9857b2088d093"
+  "LEEME.txt": "e5ab6a1b51a473fff2e41698f4d525e7d7b5dccf57fde0f5e64301274ed17079"
  }
 }

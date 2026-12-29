@@ -75,6 +75,8 @@
    d) En cada campaña, "Más opciones" > "Datos oficiales para los textos".
    e) Usa "Escribir con IA" en una publicación, o "Escribir con IA los textos que faltan" en el calendario.
    Si tu equipo no alcanza: "Copiar instrucción para otra IA" y pega el resultado en el programa.
+   El primer texto es el más lento, porque la IA mira la imagen. Los cambios ("Más breve"...) parten del texto y
+   son más rápidos; si quieres que la vuelva a mirar, escribe por ejemplo "revisa la imagen".
    REVISA SIEMPRE lo generado: la IA puede equivocarse o leer mal una imagen.
    Los textos generados desde el calendario se revisan y aprueban en la ficha de cada publicación.
 
