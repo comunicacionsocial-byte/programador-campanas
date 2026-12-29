@@ -12,7 +12,7 @@ try:
 except ImportError:
     Image = None
 
-PROGRAMA = 13          # numero de version del programa: sube en cada actualizacion
+PROGRAMA = 14          # numero de version del programa: sube en cada actualizacion
 BASE = Path(os.environ.get("PROGRAMADOR_DIR") or Path(__file__).resolve().parent)
 AQUI = Path(__file__).resolve().parent
 CARPETA = BASE / "campanas"
@@ -28,6 +28,8 @@ MAX_INTENTOS = 3
 IMG = {".jpg", ".jpeg", ".png"}
 VID = {".mp4", ".mov"}
 FMT = "%Y-%m-%dT%H:%M"
+REDES = ("fb", "ig", "tt")
+NOMBRE_MC = {"fb": "facebook", "ig": "instagram", "tt": "tiktok"}
 candado = threading.RLock()
 
 # ---------------------------------------------------------------- semanas epidemiologicas
@@ -76,6 +78,15 @@ def preparar():
     ejecutar("CREATE TABLE IF NOT EXISTS recortes(archivo TEXT, red TEXT, caja TEXT, PRIMARY KEY(archivo,red))")
     if "ia" not in {c["name"] for c in filas("PRAGMA table_info(publicaciones)")}:   # datos de una version anterior
         ejecutar("ALTER TABLE publicaciones ADD COLUMN ia INTEGER DEFAULT 0")
+    columnas = {c["name"] for c in filas("PRAGMA table_info(publicaciones)")}
+    if "enviada" not in columnas:                 # 1 si Metricool ya la recibio alguna vez
+        ejecutar("ALTER TABLE publicaciones ADD COLUMN enviada INTEGER DEFAULT 0")
+        ejecutar("ALTER TABLE publicaciones ADD COLUMN previo TEXT DEFAULT '[]'")      # lo que Metricool tiene hoy
+        ejecutar("ALTER TABLE publicaciones ADD COLUMN mc TEXT DEFAULT '{}'")          # lo que respondio Metricool
+        for p in filas("SELECT * FROM publicaciones WHERE estado='exportada'"):
+            ejecutar("UPDATE publicaciones SET enviada=1, previo=? WHERE id=?",
+                     json.dumps([envio_previo(p["cuando"], p["redes"].split(","))]), p["id"])
+    ejecutar("CREATE TABLE IF NOT EXISTS leidos(nombre TEXT PRIMARY KEY)")
     # Si el programa se cerro a media publicacion, no se arriesga un duplicado.
     for p in filas("SELECT * FROM publicaciones WHERE estado='publicando'"):
         res = json.loads(p["resultados"])
@@ -84,6 +95,20 @@ def preparar():
                      "El programa se cerró justo al publicar. Mira en la red si salió.", p["id"])
         else:
             ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE id=?", p["id"])
+
+def envio_previo(cuando, redes):
+    return {"fecha": cuando[:10], "hora": cuando[11:16], "redes": [NOMBRE_MC[r] for r in redes]}
+
+def quitar_ids(ids):
+    """Quita del calendario. Si ya esta en Metricool, queda pendiente avisarle que no la publique."""
+    ahora = datetime.now().strftime(FMT)
+    return sum(ejecutar("UPDATE publicaciones SET estado=CASE WHEN enviada=1 AND cuando>? THEN 'por_quitar' ELSE 'cancelada' END"
+                        " WHERE id=?", ahora, i) for i in ids)
+
+def reenviar(material):
+    """Cambio el recorte o la portada: lo que ya se envio y no ha salido se manda otra vez."""
+    ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE material=? AND estado='exportada' AND cuando>?",
+             material, datetime.now().strftime(FMT))
 
 def config():
     try:
@@ -174,9 +199,28 @@ def preparar_foto(f, red):
         im.save(s, "JPEG", quality=95, icc_profile=perfil)
     return s.getvalue(), "foto.jpg"
 
+def material_de(archivo):
+    """La publicacion a la que pertenece un archivo: el mismo o su carpeta."""
+    p = archivo.split("/")
+    return "/".join(p[:2])
+
+def guardar_portada(d):
+    a = d["archivo"]
+    if dentro(a).suffix.lower() not in VID:
+        raise ValueError("La portada solo se elige en los reels")
+    if d.get("ms") is None:
+        ejecutar("DELETE FROM recortes WHERE archivo=? AND red='portada'", a)
+    else:
+        ejecutar("INSERT OR REPLACE INTO recortes VALUES(?,'portada',?)", a, json.dumps(max(0, min(600000, int(d["ms"])))))
+    reenviar(material_de(a))
+    return {}
+
 def guardar_recortes(d):
     for archivo, redes in d["cajas"].items():
         dentro(archivo)
+        antes = recortes_de(archivo)
+        if any(antes.get(r) != redes.get(r) for r in ("fb", "ig")):
+            reenviar(material_de(archivo))
         for red in ("fb", "ig"):
             c = redes.get(red)
             if c is None:
@@ -249,8 +293,8 @@ def lista_campanas():
     reglas = {r["nombre"]: json.loads(r["regla"]) for r in filas("SELECT * FROM campanas")}
     salida, ahora = [], datetime.now().strftime(FMT)
     fechas = {}
-    for r in filas("SELECT id,material,cuando,estado,redes,texto,detalle FROM publicaciones WHERE estado!='cancelada' ORDER BY cuando,id"):
-        r["redes"] = r["redes"].split(",")
+    for r in filas("SELECT id,material,cuando,estado,redes,texto,detalle,enviada,mc FROM publicaciones WHERE estado NOT IN ('cancelada','por_quitar') ORDER BY cuando,id"):
+        r["redes"], r["mc"] = r["redes"].split(","), json.loads(r["mc"])
         fechas.setdefault(r["material"], []).append(r)
     agenda = {r["material"]: r for r in filas(
         "SELECT material, COUNT(*) n, MIN(cuando) proxima FROM publicaciones WHERE estado IN ('borrador','aprobada')"
@@ -261,6 +305,7 @@ def lista_campanas():
             for m in ms:
                 a = agenda.get(m["material"])
                 m["fechas"] = fechas.get(m["material"], [])
+                m["portada"] = recortes_de(m["archivos"][0]).get("portada") if m["tipo"] == "reel" else None
                 m["titulo"] = m["nombre"] if dentro(m["material"]).is_dir() else Path(m["nombre"]).stem
                 if not m["texto"]:
                     m["propuesta"] = texto_para(m)[0]
@@ -280,7 +325,7 @@ def generar(nombre, regla):
         raise ValueError("La fecha final es anterior a la inicial")
     if (fin - ini).days > 400:
         raise ValueError("El periodo es demasiado largo (máximo 400 días)")
-    redes = [r for r in ("fb", "ig") if r in regla.get("redes", [])]
+    redes = [r for r in REDES if r in regla.get("redes", [])]
     if not redes:
         raise ValueError("Elige al menos una red")
     for t in ("imagen", "reel"):
@@ -301,7 +346,7 @@ def generar(nombre, regla):
             ms = [m for m in todos if m["tipo"] == tipo]
             ultimo, usos, anterior = {}, {}, None
             for p in previas:
-                if p["estado"] not in ("cancelada", "simulada"):
+                if p["estado"] not in ("cancelada", "simulada", "por_quitar"):
                     ultimo[p["material"]] = max(ultimo.get(p["material"], ""), p["cuando"])
             d = ini
             while d <= fin:
@@ -385,15 +430,14 @@ def accion_grupo(d):
             n = sum(ejecutar("UPDATE publicaciones SET estado='aprobada' WHERE id=? AND estado='borrador' AND ia=0"
                              " AND cuando>?", p["id"], ahora) for p in ps)
         elif que == "quitar":
-            n = sum(ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=? AND estado NOT IN "
-                             "('publicada','publicando','cancelada')", p["id"]) for p in ps)
+            n = quitar_ids([p["id"] for p in ps if p["estado"] not in ("publicada", "publicando", "cancelada", "por_quitar")])
         else:
             raise ValueError("Acción desconocida")
     return {"n": n, "omitidas": len(set(ids)) - n}
 
 def programar_elegidos(d):
     """Crea una publicacion por cada carpeta o archivo elegido, con su propia fecha y hora."""
-    redes = [r for r in ("fb", "ig") if r in d["redes"]]
+    redes = [r for r in REDES if r in d["redes"]]
     if not redes:
         raise ValueError("Elige al menos una red")
     if not d["elegidos"]:
@@ -719,13 +763,14 @@ def guardar_texto_material(d):
 
 def quitar_pendientes(materiales_, confirmado):
     marcas = ",".join("?" * len(materiales_))
-    cond = f"material IN ({marcas}) AND estado IN ('borrador','aprobada','publicando')"
-    ps = filas("SELECT estado FROM publicaciones WHERE " + cond, *materiales_)
+    cond = (f"material IN ({marcas}) AND (estado IN ('borrador','aprobada','publicando') OR "
+            "(estado='exportada' AND cuando>strftime('%Y-%m-%dT%H:%M','now','localtime')))")
+    ps = filas("SELECT id,estado FROM publicaciones WHERE " + cond, *materiales_)
     if any(p["estado"] == "publicando" for p in ps):
         raise ValueError("Una de estas imágenes se está publicando. Prueba en un minuto")
     if ps and not confirmado:
         return len(ps)
-    ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE " + cond, *materiales_)
+    quitar_ids([p["id"] for p in ps])
     return 0
 
 def mover(cambios):
@@ -831,12 +876,13 @@ def guardar_ficha(d):
             m = next((m for m in materiales(d["material"].split("/")[0]) if m["material"] == d["material"]), None)
             if not m:
                 raise ValueError("Esa publicación ya no existe")
-            redes = [r for r in ("fb", "ig") if r in d["redes"]]
+            redes = [r for r in REDES if r in d["redes"]]
             if not redes:
                 raise ValueError("Elige al menos una red")
             texto, ahora = d["texto"].strip(), datetime.now()
             vivas = {p["id"]: p for p in filas("SELECT * FROM publicaciones WHERE material=? AND estado IN "
-                                               "('borrador','aprobada','error','vencida')", m["material"])}
+                                               "('borrador','aprobada','error','vencida','exportada')", m["material"])
+                     if p["estado"] != "exportada" or p["cuando"] > ahora.strftime(FMT)}
             cambios, vistos, horas = [], set(), set()
             for f in d["fechas"]:
                 try:
@@ -864,10 +910,14 @@ def guardar_ficha(d):
             material = renombrar(m, d["nombre"])
             if texto != m["texto"]:
                 archivo_texto(material).write_text(texto, "utf-8")
-            for i in set(vivas) - vistos:
-                ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=?", i)
+            quitar_ids(set(vivas) - vistos)
+            avisar = 0
             for p, cuando, a_borrador in cambios:
-                if d.get("aprobar"):
+                if p and p["enviada"]:
+                    if p["estado"] == "exportada" and (p["texto"], p["cuando"], p["redes"]) == (texto, cuando, ",".join(redes)):
+                        continue                          # no cambio nada
+                    estado, avisar = "aprobada", avisar + 1
+                elif d.get("aprobar"):
                     estado = "aprobada"
                 else:
                     estado = "aprobada" if p and p["estado"] == "aprobada" and not a_borrador else "borrador"
@@ -878,7 +928,7 @@ def guardar_ficha(d):
                     ejecutar("INSERT INTO publicaciones(campana,material,tipo,cuando,texto,redes,estado,manual)"
                              " VALUES(?,?,?,?,?,?,?,1)", material.split("/")[0], material, m["tipo"], cuando, texto,
                              ",".join(redes), estado)
-            return {"material": material}
+            return {"material": material, "avisar": avisar + len([i for i in set(vivas) - vistos if vivas[i]["enviada"]])}
     finally:
         candado_publicar.release()
 
@@ -1024,6 +1074,10 @@ def _procesar(p):
         return
     p = filas("SELECT * FROM publicaciones WHERE id=?", pid)[0]     # la version mas reciente
     cfg = config()
+    if p["enviada"]:                              # Metricool ya tiene una version: aqui nunca se publica
+        ejecutar("UPDATE publicaciones SET estado='exportada', detalle=? WHERE id=?",
+                 "El último cambio no alcanzó a enviarse. Mira en Metricool qué versión salió", pid)
+        return
     if cfg["prueba"]:
         ejecutar("UPDATE publicaciones SET estado='simulada', detalle=? WHERE id=?",
                  "La fecha pasó sin exportarla a Metricool, así que no se envió", pid)
@@ -1033,6 +1087,8 @@ def _procesar(p):
         ejecutar("UPDATE publicaciones SET resultados=? WHERE id=?", json.dumps(res), pid)
     intentos, errores, incierto = p["intentos"] + 1, [], False
     for red in p["redes"].split(","):
+        if red == "tt":
+            continue                              # TikTok solo sale por Metricool
         if res.get(red, {}).get("estado") == "ok":
             continue                                               # ya salio: no se repite
         res[red] = {"estado": "subiendo"}
@@ -1068,8 +1124,8 @@ def _procesar(p):
 
 def revisar_pendientes():
     ahora = datetime.now()
-    ejecutar("UPDATE publicaciones SET estado='vencida', detalle=? WHERE estado='aprobada' AND cuando<?",
-             "No se publicó a tiempo (equipo apagado, sin internet o en pausa).",
+    ejecutar("UPDATE publicaciones SET estado='vencida', detalle=? WHERE estado='aprobada' AND enviada=0 AND cuando<?",
+             "No salió a tiempo (programa cerrado, sin internet o en pausa).",
              (ahora - timedelta(hours=TOLERANCIA_H)).strftime(FMT))
     t = ahora.strftime(FMT)
     for p in filas("SELECT * FROM publicaciones WHERE estado='aprobada' AND cuando<=?"
@@ -1086,6 +1142,8 @@ def publicador():
         try:
             revisar_pendientes()
             autoexportar()
+            leer_estado()
+            respaldo_diario()
         except Exception as e:
             print("Error del publicador:", type(e).__name__, e)
         time.sleep(CICLO)
@@ -1098,10 +1156,11 @@ def simple(t):
 def filas_exportacion(p):
     """Una fila por envio: si el recorte es distinto en cada red, Metricool necesita dos publicaciones."""
     fs, redes = archivos_de(p["material"]), p["redes"].split(",")
-    if p["tipo"] == "reel" or len(redes) == 1:
+    otras = [r for r in redes if r != "fb"]       # TikTok usa el mismo recorte que Instagram
+    if p["tipo"] == "reel" or "fb" not in redes or not otras:
         return fs, [redes]
     iguales = all(recortes_de(rel(f)).get("fb") == recortes_de(rel(f)).get("ig") for f in fs)
-    return fs, [redes] if iguales else [[r] for r in redes]
+    return fs, [redes] if iguales else [["fb"], otras]
 
 def carpetas_drive():
     """Busca la carpeta de Google Drive para computadoras."""
@@ -1148,7 +1207,11 @@ def exportar(d):
         ps = filas("SELECT * FROM publicaciones WHERE estado IN (?,?) AND cuando>? AND cuando>=? AND cuando<? "
                    "AND resultados='{}' AND upper(campana) NOT LIKE 'EJEMPLO%' ORDER BY cuando,id", *estados,
                    datetime.now().strftime(FMT), ini.isoformat(), (fin + timedelta(days=1)).isoformat())
-        if not ps:
+        ya = {p["id"] for p in ps}                # y los cambios de lo ya enviado, sin importar el rango
+        ps += [p for p in filas("SELECT * FROM publicaciones WHERE estado='aprobada' AND enviada=1 AND cuando>? ORDER BY cuando,id",
+                                datetime.now().strftime(FMT)) if p["id"] not in ya]
+        quitar = filas("SELECT * FROM publicaciones WHERE estado='por_quitar'")
+        if not ps and not quitar:
             raise ValueError("No hay publicaciones programadas en esas fechas. Los borradores no se exportan")
         nombre = f"metricool_{ini}_a_{fin}_{datetime.now():%H%M%S}"
         raiz, en_drive = carpeta_exportar(), bool(config().get("exportar_a"))
@@ -1159,6 +1222,11 @@ def exportar(d):
         carpeta = raiz / nombre
         (carpeta / "archivos").mkdir(parents=True)
         plan, ids, omitidas = [], [], []
+        for p in quitar:
+            plan.append({"accion": "quitar", "id": p["id"], "fecha": p["cuando"][:10], "hora": p["cuando"][11:16],
+                         "zona": "America/Guatemala", "campana": p["campana"], "publicacion": Path(p["material"]).name,
+                         "tipo": "REEL" if p["tipo"] == "reel" else "POST", "redes": [NOMBRE_MC[r] for r in p["redes"].split(",")],
+                         "texto": p["texto"], "archivos": [], "avisos": [], "anterior": json.loads(p["previo"])})
         for p in ps:
             creados = []
             try:
@@ -1173,18 +1241,21 @@ def exportar(d):
                             creados.append(destino)
                             shutil.copyfile(f, destino)
                         else:
-                            b, n = preparar_foto(f, "ig" if "ig" in redes else "fb")
+                            b, n = preparar_foto(f, "fb" if redes == ["fb"] else "ig")
                             destino = carpeta / "archivos" / (base + (".png" if n.lower().endswith(".png") else ".jpg"))
                             creados.append(destino)
                             destino.write_bytes(b)
                         archivos.append("archivos/" + destino.name)
-                    nuevas.append({"id": p["id"], "fecha": p["cuando"][:10], "hora": p["cuando"][11:16],
+                    nuevas.append({"accion": "actualizar" if p["enviada"] else "crear", "id": p["id"], "fecha": p["cuando"][:10], "hora": p["cuando"][11:16],
                                    "zona": "America/Guatemala", "campana": p["campana"],
                                    "publicacion": Path(p["material"]).name, "tipo": "REEL" if p["tipo"] == "reel" else "POST",
-                                   "redes": [{"fb": "facebook", "ig": "instagram"}[r] for r in redes], "texto": p["texto"],
-                                   "archivos": archivos, "avisos": avisos(fs, p["tipo"], p["texto"]) if "ig" in redes else []})
+                                   "redes": [NOMBRE_MC[r] for r in redes], "texto": p["texto"],
+                                   "archivos": archivos, "avisos": avisos(fs, p["tipo"], p["texto"]) if "ig" in redes else [],
+                                   **({"anterior": json.loads(p["previo"])} if p["enviada"] else {}),
+                                   **({"portada_ms": recortes_de(rel(fs[0]))["portada"]}
+                                      if p["tipo"] == "reel" and "portada" in recortes_de(rel(fs[0])) else {})})
                 plan += nuevas
-                ids.append(p["id"])
+                ids.append((p["id"], json.dumps([envio_previo(p["cuando"], r) for r in envios])))
             except (OSError, ValueError) as e:
                 for c in creados:
                     c.unlink(missing_ok=True)
@@ -1204,14 +1275,80 @@ def exportar(d):
                     if f.is_file():
                         z.write(f, f.relative_to(carpeta).as_posix())
         with candado:
-            for i in ids:
-                ejecutar("UPDATE publicaciones SET estado='exportada', detalle=? WHERE id=?",
-                         "Ya se envió hacia Metricool. Si la cambias aquí, cámbiala también allá", i)
-        return {"publicaciones": len(ids), "envios": len(plan), "omitidas": omitidas, "zip": destino.name,
+            for i, previo in ids:
+                ejecutar("UPDATE publicaciones SET estado='exportada', enviada=1, previo=?, mc='{}', detalle='' WHERE id=?", previo, i)
+            for p in quitar:
+                ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=? AND estado='por_quitar'", p["id"])
+        return {"publicaciones": len(ids), "envios": len(plan) - len(quitar), "quitadas": len(quitar), "omitidas": omitidas, "zip": destino.name,
                 "carpeta": str(carpeta.parent), "mb": round(peso / 1e6, 1),
                 "avisos": sum(bool(x["avisos"]) for x in plan)}
     finally:
         candado_publicar.release()
+
+ENLACES = re.compile(r"https://([a-z0-9-]+\.)*(facebook\.com|instagram\.com|tiktok\.com)/\S*", re.I)
+ultima_lectura = [0.0]
+
+def leer_estado(forzar=False):
+    """Lee en la carpeta de Drive lo que la tarea anoto: si quedo en Metricool, si se detuvo o si ya se publico."""
+    c = config()
+    if not c.get("exportar_a") or (not forzar and time.time() - ultima_lectura[0] < 60):
+        return
+    ultima_lectura[0] = time.time()
+    raiz = Path(c["exportar_a"])
+    if not raiz.is_dir():
+        return
+    ya = {r["nombre"] for r in filas("SELECT nombre FROM leidos")}
+    nuevos = [f for t in ("cargado__*.json", "parcial__*.json", "estado__*.json") for f in raiz.glob(t) if f.name not in ya]
+    for f in sorted(nuevos, key=lambda f: (f.stat().st_mtime, f.name)):
+        try:
+            lista = json.loads(f.read_text("utf-8-sig"))["publicaciones"]
+            assert isinstance(lista, list)
+        except (OSError, UnicodeDecodeError):
+            continue                              # Drive aun no lo termina de bajar
+        except (ValueError, KeyError, TypeError, AssertionError):
+            if time.time() - f.stat().st_mtime > 3600:
+                ejecutar("INSERT OR IGNORE INTO leidos VALUES(?)", f.name)
+            continue
+        with candado:
+            for e in sorted((e for e in lista if isinstance(e, dict)), key=lambda e: e.get("resultado", e.get("estado")) == "borrador"):
+                aplicar_estado(e)                 # los detenidos al final, para que se vean
+            ejecutar("INSERT OR IGNORE INTO leidos VALUES(?)", f.name)
+
+def aplicar_estado(e):
+    try:
+        cuando = f"{e['fecha']}T{e['hora'][:5]}"
+        datetime.strptime(cuando, FMT)
+        ps = filas("SELECT * FROM publicaciones WHERE id=? AND enviada=1 AND estado='exportada' AND cuando=?", int(e["id"]), cuando)
+    except (KeyError, ValueError, TypeError):
+        return
+    if not ps:
+        return                                    # ya cambio aqui: vale la siguiente respuesta
+    p, est = ps[0], str(e.get("resultado") or e.get("estado") or "")
+    motivo = str(e.get("motivo") or "")[:300]
+    mc = {"estado": {"actualizada": "programada"}.get(est, est), "motivo": motivo, "enlaces": json.loads(p["mc"]).get("enlaces", {})}
+    for red, u in (e.get("enlaces") or {}).items() if isinstance(e.get("enlaces"), dict) else []:
+        if red in NOMBRE_MC.values() and isinstance(u, str) and ENLACES.fullmatch(u):
+            mc["enlaces"][red] = u
+    poner = lambda estado, enviada, detalle: ejecutar(
+        "UPDATE publicaciones SET estado=?, enviada=?, detalle=?, mc=? WHERE id=?", estado, enviada, detalle, json.dumps(mc), p["id"])
+    if mc["estado"] == "publicada":
+        poner("publicada", 1, "")
+    elif mc["estado"] == "error":
+        poner("error", 0, "Metricool no pudo publicarla. " + motivo)
+    elif mc["estado"] == "parcial":
+        poner("revisar", 0, "Salió solo en algunas redes. " + motivo)
+    elif mc["estado"] == "omitida":
+        poner("vencida", 0, "No llegó a tiempo a Metricool. " + motivo)
+    elif mc["estado"] in ("programada", "borrador"):
+        poner("exportada", 1, "")
+        try:                                      # la movieron en Metricool: el calendario se pone igual
+            real = f"{e['fecha_real']}T{e['hora_real'][:5]}"
+            datetime.strptime(real, FMT)
+        except (KeyError, ValueError, TypeError):
+            return
+        if real != cuando:
+            previo = [{**x, "fecha": real[:10], "hora": real[11:]} for x in json.loads(p["previo"])]
+            ejecutar("UPDATE publicaciones SET cuando=?, previo=? WHERE id=?", real, json.dumps(previo), p["id"])
 
 DIAS_AUTO = 7            # con cuantos dias de anticipacion se envia solo a Drive
 CALMA = float(os.environ.get("PROGRAMADOR_CALMA", "600"))      # segundos sin cambios antes de enviar
@@ -1226,6 +1363,10 @@ def autoexportar():
     ps = filas("SELECT id,material,cuando,texto,redes FROM publicaciones WHERE estado='aprobada' AND resultados='{}' AND cuando>?"
                " AND cuando<? AND upper(campana) NOT LIKE 'EJEMPLO%' ORDER BY id", datetime.now().strftime(FMT),
                (hoy + timedelta(days=DIAS_AUTO + 1)).isoformat())
+    # los cambios de algo ya enviado se avisan aunque su nueva fecha este lejos
+    lejos = filas("SELECT id,material,cuando,texto,redes FROM publicaciones WHERE estado='aprobada' AND enviada=1 AND cuando>=?"
+                  " ORDER BY id", (hoy + timedelta(days=DIAS_AUTO + 1)).isoformat())
+    ps += lejos + filas("SELECT id,estado FROM publicaciones WHERE estado='por_quitar' ORDER BY id")
     firma = json.dumps(ps)
     if not ps or firma == auto["fallo"]:
         return
@@ -1245,6 +1386,12 @@ def pagina_exportacion(plan):
     for x in plan:
         medios = "".join(f'<video controls preload="metadata" src="{e(a)}"></video>' if x["tipo"] == "REEL"
                          else f'<img alt="" loading="lazy" src="{e(a)}">' for a in x["archivos"])
+        if x["accion"] == "quitar":
+            partes.append(f"<section><h2>Quitar de Metricool</h2><p>{e(x['campana'])}: {e(x['publicacion'])}, "
+                          f"{e(x['fecha'])} a las {e(x['hora'])}</p></section>")
+            continue
+        if x["accion"] == "actualizar":
+            partes.append("<p class='a'>La siguiente ya está en Metricool: cámbiala allá, no la crees de nuevo.</p>")
         partes.append(f"<section><h2>{e(x['fecha'])} a las {e(x['hora'])}</h2><p>{e(x['campana'])}: {e(x['publicacion'])}. "
                       f"{'Reel' if x['tipo'] == 'REEL' else 'Post'} en {e(' y '.join(r.capitalize() for r in x['redes']))}</p>"
                       + "".join(f'<p class="a">{e(a)}</p>' for a in x["avisos"])
@@ -1270,6 +1417,174 @@ def abrir_exportaciones(d):
     else:
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(c)])
     return {}
+
+# ---------------------------------------------------------------- copias de respaldo
+respaldo = {"activo": False, "detalle": "", "mensaje": "", "dia": ""}
+DIARIO = DATOS / "respaldos" / "diario"
+
+def raiz_respaldo():
+    c = config().get("respaldo_a")
+    return Path(c) / "Respaldo del programador" if c else None
+
+def zip_datos(destino):
+    """Calendario, textos, recortes y tono. Nunca la clave de la cuenta."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DATOS / ("respaldo-" + uuid.uuid4().hex)
+    parcial = destino.with_suffix(".tmp")
+    try:
+        with candado:
+            o, d = bd(), sqlite3.connect(tmp)
+            try:
+                o.backup(d)
+            finally:
+                o.close()
+                d.close()
+            conf = {k: v for k, v in config().items() if k != "token"}
+            t = json.dumps(tono(), ensure_ascii=False)
+        with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(tmp, "programador.db")
+            z.writestr("tono.json", t)
+            z.writestr("config.json", json.dumps(conf, ensure_ascii=False))
+        os.replace(parcial, destino)
+    finally:
+        tmp.unlink(missing_ok=True)
+        parcial.unlink(missing_ok=True)
+
+def conservar(carpeta, cuantos):
+    for f in sorted(carpeta.glob("20*.zip"))[:-cuantos]:
+        f.unlink(missing_ok=True)
+
+def igual(a, b):
+    try:
+        x, y = a.stat(), b.stat()
+    except OSError:
+        return False
+    return x.st_size == y.st_size and abs(x.st_mtime - y.st_mtime) <= 2.5
+
+def copiar_seguro(a, b):
+    b.parent.mkdir(parents=True, exist_ok=True)
+    tmp = b.with_name(b.name + ".copiando")
+    try:
+        shutil.copy2(a, tmp)
+        os.replace(tmp, b)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+def hacer_respaldo():
+    zip_datos(DIARIO / f"{date.today()}.zip")
+    conservar(DIARIO, 14)
+    raiz = raiz_respaldo()
+    if not raiz:
+        return
+    if not raiz.parent.is_dir():
+        raise ValueError("No encuentro la carpeta de respaldo. Conecta la memoria o el disco")
+    faltan = [f for f in CARPETA.rglob("*") if f.is_file() and not igual(f, raiz / "campanas" / f.relative_to(CARPETA))]
+    total = sum(f.stat().st_size for f in faltan)
+    if shutil.disk_usage(raiz.parent).free < total + 200_000_000:
+        raise ValueError(f"No hay espacio en la carpeta de respaldo: faltan {total / 1e9:.1f} GB por copiar")
+    for i, f in enumerate(faltan, 1):
+        respaldo["detalle"] = f"Copiando archivo {i} de {len(faltan)}"
+        if f.is_file():
+            copiar_seguro(f, raiz / "campanas" / f.relative_to(CARPETA))
+    zip_datos(raiz / "datos" / f"{datetime.now():%Y-%m-%d_%H%M}.zip")
+    conservar(raiz / "datos", 30)
+    guardar_config(ultimo_respaldo=datetime.now().strftime(FMT))
+
+def en_respaldo(tarea, listo):
+    with candado:
+        if respaldo["activo"]:
+            raise ValueError("Ya hay una copia en curso")
+        respaldo.update(activo=True, detalle="Empezando")
+    def correr():
+        try:
+            tarea()
+            respaldo.update(detalle=listo, mensaje="")
+        except Exception as e:
+            t = str(e) if isinstance(e, ValueError) else "No se pudo completar la copia. Revisa el espacio y que el disco siga conectado"
+            respaldo.update(detalle=t, mensaje="Copia de respaldo: " + t)
+        finally:
+            respaldo["activo"] = False
+    threading.Thread(target=correr, daemon=True).start()
+    return {}
+
+def respaldo_diario():
+    hoy = str(date.today())
+    if respaldo["dia"] != hoy and not respaldo["activo"]:
+        respaldo["dia"] = hoy
+        en_respaldo(hacer_respaldo, "Copia al día")
+
+def carpeta_respaldo(d):
+    t = d["carpeta"].strip().strip('"')
+    if t:
+        c = Path(t)
+        if not c.is_absolute() or not c.is_dir():
+            raise ValueError("No encuentro esa carpeta. Copia la ruta completa, por ejemplo E:\\Respaldo")
+        r, base = c.resolve(), BASE.resolve()
+        if r == base or base in r.parents:
+            raise ValueError("Elige una carpeta fuera del programa, de preferencia en otro disco o memoria")
+        exp = config().get("exportar_a")
+        if exp and (r == Path(exp).resolve() or Path(exp).resolve() in r.parents):
+            raise ValueError("Esa carpeta de Drive se puede ver con un enlace. Elige otra para el respaldo")
+    guardar_config(respaldo_a=t)
+    return en_respaldo(hacer_respaldo, "Copia al día") if t else {}
+
+def copias():
+    r, raiz = [], raiz_respaldo()
+    for origen, c in (("externa", raiz / "datos" if raiz else None), ("interna", DIARIO)):
+        if c and c.is_dir():
+            r += [{"origen": origen, "nombre": f.name} for f in sorted(c.glob("*.zip"), reverse=True)]
+    return r
+
+def estado_respaldo():
+    c = config()
+    return {"carpeta": c.get("respaldo_a", ""), "ultimo": c.get("ultimo_respaldo", ""), "activo": respaldo["activo"],
+            "detalle": respaldo["detalle"], "copias": copias()}
+
+def restaurar(d):
+    if not any(x["origen"] == d["origen"] and x["nombre"] == d["nombre"] for x in copias()):
+        raise ValueError("Esa copia ya no existe")
+    raiz = raiz_respaldo()
+    origen = (raiz / "datos" if d["origen"] == "externa" else DIARIO) / d["nombre"]
+    def tarea():
+        tmp = DATOS / ("restaurar-" + uuid.uuid4().hex)
+        try:
+            with zipfile.ZipFile(origen) as z:
+                tmp.write_bytes(z.read("programador.db"))
+                nuevo_tono = json.loads(z.read("tono.json"))
+            o = sqlite3.connect(tmp)
+            try:
+                if o.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or not o.execute(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE name='publicaciones'").fetchone()[0]:
+                    raise ValueError("Esa copia está dañada. No se cambió nada")
+                zip_datos(DIARIO / f"antes-de-restaurar_{datetime.now():%Y-%m-%d_%H%M%S}.zip")
+                if not candado_publicar.acquire(timeout=30):
+                    raise ValueError("Se está publicando en este momento. Prueba en unos minutos")
+                try:
+                    with candado:
+                        v = bd()
+                        try:
+                            o.backup(v)
+                        finally:
+                            v.close()
+                        guardar_tono({k: x for k, x in nuevo_tono.items() if k in TONO})
+                        preparar()
+                finally:
+                    candado_publicar.release()
+            finally:
+                o.close()
+        except (zipfile.BadZipFile, KeyError, sqlite3.DatabaseError):
+            raise ValueError("Esa copia está dañada. No se cambió nada")
+        finally:
+            tmp.unlink(missing_ok=True)
+        if raiz and (raiz / "campanas").is_dir():         # solo repone lo que falta
+            for f in (raiz / "campanas").rglob("*"):
+                b = CARPETA / f.relative_to(raiz / "campanas")
+                if f.is_file() and not f.name.endswith(".copiando") and not b.exists():
+                    respaldo["detalle"] = "Reponiendo archivos"
+                    copiar_seguro(f, b)
+        auto.update(firma=None, fallo=None)
+        leer_estado(forzar=True)
+    return en_respaldo(tarea, "Restaurado")
 
 # ---------------------------------------------------------------- actualizaciones
 CRUDO = os.environ.get("ACTUALIZAR_URL", "https://raw.githubusercontent.com")
@@ -1410,11 +1725,11 @@ def ver_mes(mes):
         dias.append({"fecha": d.isoformat(), "se": semana_epi(d), "delmes": d.month == m,
                      "fechas": fechas.get(d.strftime("%m-%d"), [])})
         d += timedelta(days=1)
-    pubs = filas("SELECT * FROM publicaciones WHERE cuando>=? AND cuando<? AND estado!='cancelada' ORDER BY cuando,id",
+    pubs = filas("SELECT * FROM publicaciones WHERE cuando>=? AND cuando<? AND estado NOT IN ('cancelada','por_quitar') ORDER BY cuando,id",
                  ini.isoformat(), fin.isoformat())
     for p in pubs:
         p["redes"] = p["redes"].split(",")
-        p["resultados"] = json.loads(p["resultados"])
+        p["resultados"], p["mc"] = json.loads(p["resultados"]), json.loads(p["mc"])
         try:
             fs = archivos_de(p["material"])
             p["archivos"], p["avisos"] = [rel(f) for f in fs], avisos(fs, p["tipo"], p["texto"])
@@ -1429,7 +1744,7 @@ def ver_mes(mes):
             "borradores": filas("SELECT COUNT(*) n FROM publicaciones WHERE estado='borrador'")[0]["n"],
             "config": {"prueba": c["prueba"], "pausado": c["pausado"], "conectado": bool(c.get("token")),
                        "pagina": c.get("pagina"), "ig": c.get("ig")}, "version": estado_version(), "auto": {"activo": bool(c.get("exportar_a")) and c.get("auto_exportar", True), "dias": DIAS_AUTO,
-                                                    "mensaje": auto["mensaje"]}, "carpeta": str(CARPETA)}
+                                                    "mensaje": auto["mensaje"]}, "respaldo": {"mensaje": respaldo["mensaje"]}, "carpeta": str(CARPETA)}
 
 def accion_publicacion(d):
     p = filas("SELECT * FROM publicaciones WHERE id=?", int(d["id"]))
@@ -1444,16 +1759,16 @@ def accion_publicacion(d):
     elif p["estado"] == "publicada":
         raise ValueError("Ya está publicada: los cambios se hacen en la red social")
     elif que == "cancelar":
-        n = ejecutar("UPDATE publicaciones SET estado='cancelada' WHERE id=? AND estado=?", p["id"], p["estado"])
+        n = quitar_ids([p["id"]])
     elif que in ("guardar", "aprobar", "ahora"):
         cuando = datetime.now().strftime(FMT) if que == "ahora" else d["cuando"][:16]
         datetime.strptime(cuando, FMT)
-        redes = [r for r in ("fb", "ig") if r in d["redes"]]
+        redes = [r for r in REDES if r in d["redes"]]
         if not redes:
             raise ValueError("Elige al menos una red")
         if que == "aprobar" and datetime.strptime(cuando, FMT) < datetime.now() - timedelta(minutes=2):
             raise ValueError("Esa hora ya pasó. Elige una futura o usa «Publicar ahora»")
-        estado = "borrador" if que == "guardar" else "aprobada"
+        estado = "borrador" if que == "guardar" and not p["enviada"] else "aprobada"
         ia = int(que == "guardar" and bool(p["ia"] or d.get("ia")))       # aprobar cuenta como revision
         n = ejecutar("UPDATE publicaciones SET texto=?, cuando=?, redes=?, estado=?, intentos=0, proximo=NULL, manual=1,"
                      " detalle='', ia=? WHERE id=? AND estado=?",
@@ -1505,7 +1820,8 @@ RUTAS = {"/api/generar": lambda d: generar(d["nombre"], d["regla"]), "/api/publi
          "/api/actualizar": actualizar_ahora, "/api/grupo": accion_grupo, "/api/recortes": guardar_recortes,
          "/api/texto": redactar, "/api/generado": guardar_generado, "/api/tono": guardar_tono, "/api/ejemplo": guardar_ejemplo,
          "/api/datos": guardar_datos_campana, "/api/modelo": descargar_modelo, "/api/preparar": preparar_ia,
-         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/ficha": guardar_ficha, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
+         "/api/texto_material": guardar_texto_material, "/api/agrupar": agrupar, "/api/separar": separar, "/api/portada": guardar_portada, "/api/restaurar": restaurar,
+         "/api/respaldo": carpeta_respaldo, "/api/respaldar": lambda d: en_respaldo(hacer_respaldo, "Copia al día"), "/api/ficha": guardar_ficha, "/api/exportar": exportar, "/api/carpeta": guardar_carpeta, "/api/abrir": abrir_exportaciones, "/api/eliminar": eliminar_material,
          "/api/dudas": lambda d: {"dudas": dudas(d["texto"], d["campana"])},
          "/api/instruccion": lambda d: {"texto": "\n\n".join(instrucciones(d, True))},
          "/api/aprobar": aprobar_todo, "/api/ajustes": ajustes, "/api/conectar": conectar, "/api/pagina": elegir_pagina}
@@ -1551,6 +1867,8 @@ class Web(BaseHTTPRequestHandler):
                 self.json(tono())
             elif u.path == "/api/carpeta":
                 self.json({"elegida": config().get("exportar_a", ""), "carpeta": str(carpeta_exportar()), "drive": carpetas_drive()})
+            elif u.path == "/api/respaldo":
+                self.json(estado_respaldo())
             elif u.path == "/api/ia":
                 self.json(estado_ia())
             elif u.path == "/logo-blanco.png":

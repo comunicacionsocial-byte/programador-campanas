@@ -43,7 +43,8 @@
 
 4. RECORTAR
    En la ficha, "Recortar". Cada red guarda su propio recorte y tu archivo original no cambia.
-   Los reels no se recortan aquí.
+   Los reels no se recortan aquí, pero puedes elegir su portada: detén el video y pulsa
+   "Usar este momento como portada".
 
 5. PUBLICAR DIRECTO, SIN METRICOOL (opcional, en Ajustes)
    Necesitas: una página de Facebook que administres y una cuenta de Instagram
@@ -91,11 +92,20 @@
    de su fecha, cuando pasan 10 minutos sin cambios. Claude lo carga en Metricool tres veces al día.
    El programa debe estar abierto un rato cada semana y Google Drive sincronizando.
    Programa con al menos un día de anticipación.
-   Lo enviado queda marcado "Enviada". Si después cambias algo aquí, cámbialo también en Metricool.
+   ESTADOS: "Enviada" va en camino; "En Metricool" ya quedó programada; "Detenida" tiene un error que
+   debes corregir; "Publicada" ya salió, con su enlace.
+   Si cambias, mueves o quitas algo ya enviado, el cambio se manda solo. Si falta menos de un día para
+   que salga, haz el cambio también en Metricool. Al quitarla, en Metricool queda como borrador.
+   TIKTOK: márcalo en la ficha. Usa el mismo recorte que Instagram y solo sale por Metricool.
    MANUAL: "Exportar a Metricool" en el Calendario. Sin carpeta de Drive crea un ZIP en "exportaciones".
    Los borradores y la campaña EJEMPLO nunca se envían.
 
-9. IMPORTANTE
+9. COPIA DE RESPALDO
+   Cada día se guarda en esta computadora una copia del calendario y los textos (datos/respaldos/diario).
+   En Ajustes > "Copia de respaldo" elige otro disco o una memoria para copiar también las campañas.
+   Desde ahí mismo recuperas una copia. La clave de tu cuenta nunca se incluye.
+
+10. IMPORTANTE
    La computadora debe estar encendida, sin suspender y con internet a la hora de publicar.
    Si pasan más de 6 horas, la publicación NO sale tarde: aparece como "No salió" y tú decides.
    "Pausar todo" detiene las publicaciones, por ejemplo ante una emergencia.
